@@ -61,5 +61,11 @@ export class Sound {
 
   ring() { for (let k = 0; k < 2; k++) for (let i = 0; i < 9; i++) this.tone({ t: k * 0.75 + i * 0.055, f0: i % 2 ? 1180 : 940, dur: 0.055, gain: 0.018, type: 'triangle' }); }
 
+  crash() {
+    this.tone({ f0: 130, f1: 34, dur: 0.35, gain: 1 }); this.noise({ f0: 3800, f1: 300, dur: 0.16, gain: 0.9 }); this.noise({ type: 'highpass', f0: 3200, f1: 5200, dur: 0.5, gain: 0.35 });
+    for (let i = 0; i < 16; i++) { const t = 0.03 + Math.random() * 0.75; this.tone({ t, f0: 2300 + Math.random() * 4200, f1: 2100, dur: 0.05 + Math.random() * 0.09, gain: 0.05 * (1 - t), type: 'triangle' }); }
+    for (let i = 0; i < 5; i++) this.tone({ t: 0.12 + i * 0.11 + Math.random() * 0.06, f0: 110, f1: 95, dur: 0.05, gain: 0.05, type: 'sawtooth' });
+  }
+
   bell() { for (let i = 0; i < 3; i++) for (const [f, g] of [[660, 0.2], [1322, 0.1], [1985, 0.05]]) this.tone({ t: i * 0.28, f0: f, dur: 1.1, gain: g }); }
 }

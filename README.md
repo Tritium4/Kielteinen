@@ -7,6 +7,7 @@ A first-person stamping game. You sit at an office desk, your left hand keeps mo
 - Two perfect stamps in a row load a double stamp: the next press stamps twice on its own, for extra points. Each further perfect adds one more, up to five. Anything less than perfect resets it.
 - A form that leaves without a valid stamp is granted by accident and costs 50 points.
 - Between forms the left hand takes a sip of coffee. When the pace gets too fast, it only has time while a new pile is dropping. At that speed it makes rude gestures at the pile instead. Stamping while the mug is in the air makes it wobble and spill.
+- At 16:00 the stamp goes through the computer screen.
 - A shift runs from 08:00 to 16:00 (two minutes) and keeps getting faster. When the pile runs out, a new one drops from above.
 - Controls: touch, mouse, or Space/Enter. Esc or P pauses.
 

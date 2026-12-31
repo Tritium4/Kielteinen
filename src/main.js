@@ -125,6 +125,7 @@ function nextForm() { if (!deck.length) { deck = forms.map((_, i) => i).sort(() 
 
 function reset() {
   desk.mugObj.position.copy(desk.mugHome); desk.mugObj.quaternion.copy(desk.mugQuat);
+  desk.monitorHead.rotation.set(0, 0, 0); desk.screenMat.color.setScalar(0.95); desk.monitorLight.intensity = 1.6; if (shardMesh) shardMesh.visible = false; right.setPose(GRIP);
   drops.forEach((d) => { d.live = false; }); stains.forEach((s) => { s.visible = false; });
   Object.assign(G, {
     sinceMood: 1, slosh: 0, sloshT: 0, time: 0, t: G.t || 0, score: 0, streak: 0, bestStreak: 0, perfects: 0, extra: 0, denied: 0, granted: 0, perfect: 0, queue: 14302, shake: 0, bgAge: 9,
@@ -191,8 +192,8 @@ function leaves(s) { // the left hand took the form away
 // ---------------------------------------------------------------- simulation
 function step1(dt) {
   G.t += dt; const playing = G.mode === 'play';
-  if (playing && !G.ending) { G.time += dt; if (G.time >= SHIFT) { G.time = SHIFT; G.ending = 0.001; sound.bell(); G.R.state === 'sweep' && toRest(); } }
-  if (G.ending && playing) { G.ending += dt; if (G.ending > 1.9) finish(); }
+  if (playing && !G.ending) { G.time += dt; if (G.time >= SHIFT) { G.time = SHIFT; G.ending = 0.001; sound.bell(); G.buffered = false; G.perfects = 0; hud(); G.R.state === 'sweep' && toRest(); } }
+  if (G.ending && playing) { G.ending += dt; if (G.ending > 0.45 && G.R.state === 'rest') startThrow(); if (G.R.hit > 1.7 || G.ending > 9) finish(); }
   stepLeft(dt, playing); stepRight(dt); stepFall(dt); stepSpill(dt);
   for (const s of sheets) if (s.busy) s.dry(dt);
   desk.update(G.t, dt); ambience(dt);
@@ -368,6 +369,7 @@ function toRest() { const R = G.R; R.state = 'return'; R.t = 0; R.from = R.pos.c
 
 const _spot = V(0, 0, 0);
 function stepRight(dt) {
+  if (G.R.state === 'throw') return stepThrow(dt);
   const R = G.R; R.t += dt; const topY = pile.height() + 0.004; const x0 = R.pos.x;
   if (R.state === 'sweep') {
     const v = speed(); R.vx += (R.dir * v - R.vx) * (1 - Math.exp(-dt * 16)); R.pos.x += R.vx * dt;
@@ -390,6 +392,64 @@ function stepRight(dt) {
   if (!['hop', 'hold'].includes(R.state)) R.yaw *= Math.exp(-dt * 16);
   const vx = dt ? (R.pos.x - x0) / dt : 0; R.tilt += (clamp(-vx * 0.028, -0.13, 0.13) * (['down', 'hold', 'hop'].includes(R.state) ? 0 : 1) - R.tilt) * (1 - Math.exp(-dt * 18));
   placeRight();
+}
+
+// ---------------------------------------------------------------- 16:00: enough
+let shardMesh; const shards = [];
+const TW = 0.52, TF = 0.17, FLY = 0.27; // wind-up, swing and flight, seconds
+const eul = (x, y = 0, z = 0) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z));
+function startThrow() {
+  const R = G.R, n = clamp((camera.aspect - 0.5) / 0.9); R.state = 'throw'; R.t = 0; R.hit = 0; R.from = R.pos.clone(); R.grip = R.pos.clone(); R.gq = eul(0);
+  R.back = V(mix(0.95, 1.95, n), 2.25, 1.75); R.rel = V(mix(0.75, 1.15, n), 2.35, -0.25); sound.whoosh();
+}
+function stepThrow(dt) {
+  const R = G.R; const was = R.t; R.t += dt; const t = R.t; const A = TW, B = TW + TF, C = B + FLY; stampShadow.material.opacity = 0;
+  if (t < A) { const e = ease(t / A); R.grip.lerpVectors(R.from, R.back, e); R.grip.x += 0.25 * Math.sin(Math.PI * e); R.gq.copy(eul(1.0 * e, 0, -0.12 * e)); }
+  else if (t < B) { const e = Math.pow((t - A) / TF, 1.5); R.grip.lerpVectors(R.back, R.rel, e); R.grip.y += 0.45 * Math.sin(Math.PI * e); R.gq.copy(eul(mix(1.0, -0.85, e), 0, -0.12)); }
+  else { // follow through, then sink back on to the desk, empty
+    if (was < B) sound.whoosh(); const f = clamp((t - B) / 0.22), d = ease(clamp((t - B - 0.45) / 0.8)); const low = R.rel.clone().add(V(-0.15, -0.95, -0.35)); const end = V(PAD.x - 0.1, -0.28, 1.25);
+    R.grip.lerpVectors(R.rel, low, ease(f)).lerp(end, d); R.gq.copy(eul(mix(-0.85, -1.15, f) * (1 - d) - 0.12 * d, 0, mix(-0.12, 0.35, d)));
+    lerpPose(GRIP, OPEN, clamp((t - B) / 0.09) * (1 - 0.35 * d), pz); right.setPose(pz);
+  }
+  R.pos.copy(R.grip); // the camera and the forearm follow the hand
+  if (t < B) { stampRig.position.copy(R.grip); stampRig.quaternion.copy(R.gq); }
+  else if (t < C) { const e = (t - B) / FLY; stampRig.position.lerpVectors(R.rel, SCREEN, e); stampRig.position.y += 0.5 * Math.sin(Math.PI * e); stampRig.quaternion.copy(eul(mix(-0.85, Math.PI / 2 - Math.PI * 2, e), 0, mix(-0.12, 0.05, e))); }
+  else {
+    if (!R.hit) smash(); R.hit += dt; const h = R.hit; const p = stampRig.position; // bounce off and tumble on to the keyboard
+    R.fv.y -= 38 * dt; p.addScaledVector(R.fv, dt); if (p.z > -3.2) { p.z = -3.2; R.fv.z = 0; }
+    if (p.y < 0.50) { p.y = 0.50; if (R.fv.y < -2) sound.pad(); R.fv.y = R.fv.y < -1.5 ? -R.fv.y * 0.32 : 0; R.fv.x *= 0.5; R.fv.z *= 0.6; R.spin *= 0.35; }
+    R.roll += R.spin * dt; R.spin *= Math.exp(-2.5 * dt); if (p.y < 0.52) R.roll *= Math.exp(-7 * dt);
+    stampRig.quaternion.copy(eul(Math.PI / 2, 0, 0)).premultiply(eul(R.roll, 0.16 * clamp(h * 2), R.roll * 0.4));
+    const w = Math.exp(-6 * h); desk.monitorHead.rotation.set(-0.09 - 0.20 * w * Math.cos(h * 26), 0.03, -0.055 * clamp(h * 5) + 0.05 * w * Math.sin(h * 31));
+    const fl = h < 1.1 ? (Math.sin(h * 47) * Math.sin(h * 83 + 1) > -0.15 ? 0.95 : 0.18) : 0.62; desk.screenMat.color.setScalar(fl); desk.monitorLight.intensity = h < 0.07 ? 14 : fl * 1.7;
+    stepShards(dt);
+  }
+  stampRig.updateMatrixWorld();
+  right.group.quaternion.copy(R.gq).multiply(right.rot); right.group.position.copy(HP).applyQuaternion(R.gq).add(R.grip).sub(_v.copy(HC).applyQuaternion(right.group.quaternion)); right.group.updateMatrixWorld(true);
+  const k = R.grip.x - PAD.x; right.aimArm(V(5.4 + k * 0.6, 1.0 + R.grip.y * 0.55, 5.4), UP);
+}
+const SCREEN = V(0.25, 2.03, -4.33);
+function smash() {
+  const R = G.R; R.fv = V(0.5, 1.6, 3.4); R.roll = 0; R.spin = 3.2; G.shake = 2.8; sound.crash(); desk.smashScreen();
+  if (!shardMesh) {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, -0.35, 0.55, 0, -0.2, 0.05, 0, 0.6], 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+    shardMesh = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({ color: 0x9fb4c6, roughness: 0.08, metalness: 0.55, side: THREE.DoubleSide, transparent: true, opacity: 0.85 }), 60); shardMesh.frustumCulled = false; shardMesh.castShadow = true; scene.add(shardMesh);
+    for (let i = 0; i < 60; i++) shards.push({ p: V(0, 0, 0), v: V(0, 0, 0), e: new THREE.Euler(), w: V(0, 0, 0), s: V(1, 1, 1) });
+  }
+  shardMesh.visible = true;
+  for (const d of shards) { const a = Math.random() * 6.283, r = Math.random(); d.p.set(SCREEN.x + Math.cos(a) * r * 0.9, SCREEN.y + Math.sin(a) * r * 0.6, SCREEN.z + 0.05); d.v.set(Math.cos(a) * (1 + r * 4), Math.sin(a) * 2.5 + 2 + Math.random() * 2, 2 + Math.random() * 6.5); d.e.set(Math.random() * 6, Math.random() * 6, Math.random() * 6); d.w.set(Math.random() * 20 - 10, Math.random() * 20 - 10, Math.random() * 20 - 10); d.s.setScalar(0.05 + Math.random() * Math.random() * 0.24); d.down = false; }
+  for (const d of dust.slice(0, 14)) { const a = Math.random() * 6.283; d.position.copy(SCREEN); d.position.z += 0.15; d.userData = { t: 0, life: 0.7 + Math.random() * 0.8, s: 0.3 + Math.random() * 0.6, v: V(Math.cos(a) * 2, 1 + Math.sin(a) * 1.5, 1 + Math.random() * 2) }; d.visible = true; }
+}
+function stepShards(dt) {
+  shards.forEach((d, i) => {
+    if (!d.down) {
+      d.v.y -= 34 * dt; d.p.addScaledVector(d.v, dt); d.e.x += d.w.x * dt; d.e.y += d.w.y * dt; d.e.z += d.w.z * dt;
+      const kb = Math.abs(d.p.x + 0.05) < 2.2 && Math.abs(d.p.z + 2.52) < 0.7; const pl = Math.abs(d.p.x) < PW / 2 && Math.abs(d.p.z) < PH / 2; const fl = kb ? 0.24 : pl ? pile.height() + 0.02 : 0.015;
+      if (d.p.y < fl) { d.p.y = fl + i * 0.0002; if (d.v.y < -4) { d.v.y *= -0.25; d.v.x *= 0.5; d.v.z *= 0.5; } else { d.down = true; d.e.x = Math.random() * 0.16; d.e.z = Math.random() * 0.16; } }
+    }
+    shardMesh.setMatrixAt(i, _dm.compose(d.p, _dq.setFromEuler(d.e), d.s));
+  });
+  shardMesh.instanceMatrix.needsUpdate = true;
 }
 
 const HC = V(0.06, -0.335, -0.86), HP = V(0, 1.12, 0), _q = new THREE.Quaternion(), _v = V(0, 0, 0), UP = V(0, 1, 0);

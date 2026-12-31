@@ -50,10 +50,25 @@ export class Desk {
     const [pc, px] = canvas(256, 256); px.fillStyle = '#ffe36b'; px.fillRect(0, 0, 256, 256); px.fillStyle = '#29303c'; px.font = '700 58px Caveat'; px.rotate(-0.04); px.fillText('Remember:', 16, 74); px.fillText('no = no', 34, 140); px.fillText('yes = no', 34, 200);
     const note = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.72, 1, 6), std({ map: tex(pc), roughness: 0.9, side: THREE.DoubleSide })); note.position.set(2.1, 0.62, 0.15); note.rotation.set(-0.12, 0, -0.06);
     this.noShadow.push(scr);
-    o.add(body, scr, neck, foot, note); o.rotation.x = 0;
+    const head = this.monitorHead = new THREE.Group(); head.position.y = 0.9; for (const m of [body, scr, note]) { m.position.y -= 0.9; head.add(m); } o.add(head, neck, foot);
     this.add(o, 0.25, -4.45, -0.03, [3, 2.4, false, 0.7]);
     this.monitorLight = new THREE.PointLight(0xbcd4ff, 1.6, 7, 1.6); this.monitorLight.position.set(0.35, 2.2, -3.5); this.group.add(this.monitorLight);
     this.drawScreen({ denied: 0, granted: 0, queue: 14302, last: null });
+  }
+
+  // The stamp came through: a DENIED print in the middle of a web of cracks.
+  smashScreen() {
+    const x = this.sx, W = 1024, H = 576, X = 512, Y = 288; const r = rng(Date.now() & 0xffff);
+    x.save(); x.fillStyle = 'rgba(8,10,16,.55)'; x.fillRect(0, 0, W, H);
+    for (let i = 0; i < 16; i++) { x.fillStyle = ['rgba(0,255,190,.35)', 'rgba(255,0,110,.35)', 'rgba(60,90,255,.4)', 'rgba(0,0,0,.8)'][i % 4]; const h = 2 + r() * 16; x.fillRect(i % 3 ? 0 : r() * W * 0.6, r() * H, i % 3 ? W : 140 + r() * 380, h); }
+    for (let i = 0; i < 5; i++) { x.fillStyle = `hsl(${r() * 360} 90% 60% / .75)`; x.fillRect(r() * W, 0, 1.5 + r() * 3, H); }
+    x.fillStyle = 'rgba(2,3,6,.93)'; x.beginPath(); for (let i = 0; i < 26; i++) { const a = i / 26 * 6.283, R = (i % 2 ? 105 : 190) + r() * 70; x.lineTo(X + Math.cos(a) * R * 1.35, Y + Math.sin(a) * R * 0.8); } x.fill();
+    const rays = Array.from({ length: 19 }, (_, i) => { const a = i / 19 * 6.283 + (r() - 0.5) * 0.22; const p = [[X + Math.cos(a) * 26, Y + Math.sin(a) * 20]]; let b = a; for (let d = 60; d < 760; d += 34 + r() * 60) { b += (r() - 0.5) * 0.13; p.push([X + Math.cos(b) * d, Y + Math.sin(b) * d]); } return p; });
+    const line = (p, w, c) => { x.strokeStyle = c; x.lineWidth = w; x.beginPath(); p.forEach((q) => x.lineTo(...q)); x.stroke(); };
+    for (const p of rays) { line(p.map(([a, b]) => [a + 2, b + 2]), 4, 'rgba(0,0,0,.6)'); line(p, 1.6 + r() * 1.8, 'rgba(235,245,255,.92)'); }
+    for (const k of [1, 2, 3, 5, 7]) rays.forEach((p, i) => { const q = rays[(i + 1) % rays.length]; if (r() < 0.8 && p[k] && q[k]) { line([p[k], q[k]], 1.2 + r(), 'rgba(225,238,255,.75)'); if (r() < 0.22 && p[k + 1] && q[k + 1]) { x.fillStyle = r() < 0.5 ? 'rgba(255,255,255,.16)' : 'rgba(0,0,0,.7)'; x.beginPath(); for (const v of [p[k], q[k], q[k + 1], p[k + 1]]) x.lineTo(...v); x.fill(); } } });
+    x.translate(X, Y); x.rotate(-0.05); x.strokeStyle = x.fillStyle = '#ff4636'; x.lineWidth = 8; x.strokeRect(-150, -61, 300, 122); x.lineWidth = 2.5; x.strokeRect(-139, -50, 278, 100); x.textAlign = 'center'; x.font = '800 98px "Barlow Condensed"'; x.fillText('DENIED', 0, 34, 262);
+    x.restore(); this.st.needsUpdate = true;
   }
 
   drawScreen({ denied, granted, queue, last }) {
