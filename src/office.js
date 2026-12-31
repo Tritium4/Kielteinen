@@ -109,7 +109,7 @@ export class Desk {
     const inn = new THREE.Mesh(new THREE.LatheGeometry([[0, 0.05], [0.36, 0.06], [0.385, 0.2], [0.385, 0.92], [0.40, 0.945], [0.42, 0.93]].map((p) => new THREE.Vector2(...p)), 48), plain);
     const cof = new THREE.Mesh(new THREE.CircleGeometry(0.385, 48), new THREE.MeshPhysicalMaterial({ color: 0x1c0d06, roughness: 0.3, clearcoat: 0.35, clearcoatRoughness: 0.25 })); cof.rotation.x = -Math.PI / 2; cof.position.y = 0.76;
     const h = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.058, 14, 32, Math.PI), plain); h.position.set(0.405, 0.47, 0); h.rotation.z = -Math.PI / 2;
-    o.add(out, inn, cof, h); this.add(o, -2.82, -2.15, 1.15, [1.5, 1.5, true, 0.8]); this.mugObj = o; this.mugBlob = this.noShadow.at(-1); this.mugHome = o.position.clone(); this.mugQuat = o.quaternion.clone();
+    o.add(out, inn, cof, h); this.add(o, -2.82, -2.15, 1.15, [1.5, 1.5, true, 0.8]); this.mugObj = o; this.coffee = cof; this.mugBlob = this.noShadow.at(-1); this.mugHome = o.position.clone(); this.mugQuat = o.quaternion.clone();
     // steam
     const [sc, sx] = canvas(128, 128); const g = sx.createRadialGradient(64, 64, 0, 64, 64, 62); g.addColorStop(0, 'rgba(255,255,255,.5)'); g.addColorStop(1, 'rgba(255,255,255,0)'); sx.fillStyle = g; sx.fillRect(0, 0, 128, 128);
     const st = tex(sc); this.steam = Array.from({ length: 6 }, (_, i) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: st, transparent: true, depthWrite: false, opacity: 0 })); s.userData.t = i / 6; this.group.add(s); return s; });

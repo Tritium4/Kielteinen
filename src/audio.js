@@ -39,6 +39,8 @@ export class Sound {
 
   sip() { this.noise({ type: 'bandpass', f0: 900, f1: 2300, q: 3.5, dur: 0.24, gain: 0.1, attack: 0.08, wet: 0 }); this.noise({ t: 0.05, type: 'bandpass', f0: 2600, f1: 3900, q: 5, dur: 0.17, gain: 0.05, attack: 0.05, wet: 0 }); }
 
+  spill() { for (let i = 0; i < 4; i++) this.noise({ t: 0.03 + i * 0.045 + Math.random() * 0.03, type: 'bandpass', f0: 1100 + Math.random() * 900, f1: 500, q: 4, dur: 0.06, gain: 0.09 }); this.tone({ t: 0.02, f0: 520, f1: 900, dur: 0.06, gain: 0.03 }); }
+
   clunk() { this.tone({ f0: 620, f1: 410, dur: 0.07, gain: 0.09, type: 'triangle' }); this.noise({ f0: 900, f1: 260, dur: 0.06, gain: 0.14 }); }
 
   whoosh() { this.noise({ type: 'bandpass', f0: 350, f1: 900, q: 1.2, dur: 0.22, gain: 0.07, attack: 0.08, wet: 0 }); }

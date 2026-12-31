@@ -5,7 +5,7 @@ import handR from '../assets/hand-right.glb';
 import handL from '../assets/hand-left.glb';
 import envFile from '../assets/office-light.exr';
 import { stampMask, woodTextures, canvas } from './textures.js';
-import { drawForm, FORM_COUNT, PH } from './forms.js';
+import { drawForm, FORM_COUNT, PH, PW } from './forms.js';
 import { Sheet, Stack } from './paper.js';
 import { Desk, Room, contact } from './office.js';
 import { buildStamp, buildPad } from './stamp.js';
@@ -44,6 +44,7 @@ const CUP = { index: [0, 30, 42, 24, 3], middle: [0, 30, 42, 24, 0], ring: [0, 3
 const sound = new Sound();
 let renderer, scene, camera, room, desk, key, stampRig, right, left, stampShadow;
 let sheets = [], textures = [], forms = [], pile, out, outShadow, dust, mobile, quality = 1;
+const drops = [], stains = []; let dropMesh, stainN = 0;
 const G = window.__migri = { mode: 'load' };
 
 // ---------------------------------------------------------------- set-up
@@ -100,6 +101,7 @@ async function boot() {
   const [dc, dx] = canvas(64, 64); const dg = dx.createRadialGradient(32, 32, 0, 32, 32, 32); dg.addColorStop(0, 'rgba(255,250,240,1)'); dg.addColorStop(1, 'rgba(255,250,240,0)'); dx.fillStyle = dg; dx.fillRect(0, 0, 64, 64); const dt = new THREE.CanvasTexture(dc);
   dust = Array.from({ length: 34 }, () => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: dt, transparent: true, depthWrite: false, opacity: 0, color: 0xd8cfc0 })); s.visible = false; scene.add(s); return s; });
 
+  makeSpills();
   addEventListener('resize', resize); resize(); reset(); step1(0);
   renderer.compile(scene, camera); await step(100);
   G.mode = 'title'; document.body.dataset.mode = 'title'; best();
@@ -123,8 +125,9 @@ function nextForm() { if (!deck.length) { deck = forms.map((_, i) => i).sort(() 
 
 function reset() {
   desk.mugObj.position.copy(desk.mugHome); desk.mugObj.quaternion.copy(desk.mugQuat);
+  drops.forEach((d) => { d.live = false; }); stains.forEach((s) => { s.visible = false; });
   Object.assign(G, {
-    time: 0, t: G.t || 0, score: 0, streak: 0, bestStreak: 0, perfects: 0, extra: 0, denied: 0, granted: 0, perfect: 0, queue: 14302, shake: 0, bgAge: 9,
+    slosh: 0, sloshT: 0, time: 0, t: G.t || 0, score: 0, streak: 0, bestStreak: 0, perfects: 0, extra: 0, denied: 0, granted: 0, perfect: 0, queue: 14302, shake: 0, bgAge: 9,
     clock: 0, blocked: false, buffered: false, ending: 0, fall: null, last: null, sign: 412,
     R: { state: 'rest', t: 0, pos: PAD.clone(), vx: 0, dir: -1, tilt: 0, yaw: 0, burst: 0, hops: 0 }, L: { phase: 'wait', t: 0, grip: V(0, 0, 0), open: 0 },
   });
@@ -158,7 +161,7 @@ function press() {
 function startSweep() { const R = G.R; R.state = 'sweep'; R.t = 0; R.dir = -1; R.vx = 0; R.from = R.pos.clone(); G.buffered = false; sound.whoosh(); }
 
 function impact() {
-  const R = G.R, s = G.top; G.shake = 1; sound.stamp();
+  const R = G.R, s = G.top; G.shake = 1; sound.stamp(); joltMug(R.hops ? 0.55 : 1);
   if (!s) return;
   const ang = R.hops ? R.yaw : (Math.random() - 0.5) * 0.09;
   const p = s.mesh.worldToLocal(V(R.pos.x, 0, R.pos.z)); s.print(p.x, p.z, ang - s.mesh.rotation.y, 0.93 + Math.random() * 0.12);
@@ -190,7 +193,7 @@ function step1(dt) {
   G.t += dt; const playing = G.mode === 'play';
   if (playing && !G.ending) { G.time += dt; if (G.time >= SHIFT) { G.time = SHIFT; G.ending = 0.001; sound.bell(); G.R.state === 'sweep' && toRest(); } }
   if (G.ending && playing) { G.ending += dt; if (G.ending > 1.9) finish(); }
-  stepLeft(dt, playing); stepRight(dt); stepFall(dt);
+  stepLeft(dt, playing); stepRight(dt); stepFall(dt); stepSpill(dt);
   for (const s of sheets) if (s.busy) s.dry(dt);
   desk.update(G.t, dt); ambience(dt);
   for (const d of dust) if (d.visible) { const u = d.userData; u.t += dt; const k = u.t / u.life; if (k > 1) { d.visible = false; continue; } d.position.addScaledVector(u.v, dt); u.v.multiplyScalar(Math.exp(-3.2 * dt)); d.scale.setScalar(u.s * (0.5 + k * 1.8)); d.material.opacity = 0.2 * (1 - k) * (1 - k); }
@@ -250,6 +253,9 @@ function stepSip(L) {
   const up = sstep(0.24, 0.47, u) * (1 - sstep(0.62, 0.82, u)); // 0 on the desk, 1 at the mouth
   const tip = sstep(0.40, 0.50, u) * (1 - sstep(0.60, 0.70, u));
   _tilt.setFromAxisAngle(XAXIS, 0.62 * tip - 0.10 * Math.sin(Math.PI * up) * (1 - tip));
+  if (G.slosh > 0.01 && held01(u)) { // the thump of a stamp runs through the desk and up the arm
+    const w = G.slosh * up01(up); _tilt.multiply(_wob.setFromEuler(_we.set(Math.sin(G.sloshT * 23) * 0.13 * w, 0, Math.sin(G.sloshT * 19 + 0.6) * 0.21 * w)));
+  }
   m.position.lerpVectors(H, MOUTH, up); m.position.y += 0.35 * Math.sin(Math.PI * up); m.quaternion.copy(_tilt).multiply(desk.mugQuat);
   const held = _tilt.clone().multiply(CUP_Q), wrist = cupWrist(m.position, held); const elbow = V(-3.3, 2.0 + up * 0.4, 5.2);
   if (!L.drank && u > 0.47) { L.drank = true; sound.sip(); }
@@ -265,6 +271,41 @@ function stepSip(L) {
   }
   if (u >= 1) { m.position.copy(H); m.quaternion.copy(desk.mugQuat); L.last.copy(home()); L.open = 0; return false; }
   left.setPose(pz); left.group.updateMatrixWorld(true); left.aimArm(elbow, UP); return true;
+}
+// ---------------------------------------------------------------- spilled coffee
+const _wob = new THREE.Quaternion(), _we = new THREE.Euler();
+const held01 = (u) => u > 0.2 && u < 0.84, up01 = (up) => 0.35 + 0.65 * up;
+function makeSpills() {
+  for (let i = 0; i < 48; i++) drops.push({ live: false, p: V(0, 0, 0), v: V(0, 0, 0), r: 0.03 });
+  dropMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshStandardMaterial({ color: 0x3a1c0a, roughness: 0.15 }), drops.length);
+  dropMesh.frustumCulled = false; dropMesh.castShadow = true; dropMesh.count = 0; scene.add(dropMesh);
+  const tex = [0, 1, 2].map((k) => { // three blotch shapes for the desk
+    const [c, x] = canvas(128, 128); const path = (s) => { x.beginPath(); for (let i = 0; i <= 60; i++) { const a = i / 60 * Math.PI * 2; const r = s * (1 + 0.12 * Math.sin(a * 3 + k * 2) + 0.08 * Math.sin(a * 5 - k) + 0.04 * Math.sin(a * 9 + k)); x.lineTo(64 + Math.cos(a) * r, 64 + Math.sin(a) * r); } x.closePath(); };
+    path(48); x.fillStyle = 'rgba(48,22,7,.72)'; x.fill(); x.strokeStyle = 'rgba(30,12,3,.85)'; x.lineWidth = 4; x.stroke(); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  });
+  for (let i = 0; i < 40; i++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ map: tex[i % 3], transparent: true, depthWrite: false, roughness: 0.12 })); m.rotation.x = -Math.PI / 2; m.visible = false; m.receiveShadow = true; m.renderOrder = 2; scene.add(m); stains.push(m); }
+}
+function joltMug(k) {
+  const L = G.L; if (L.phase !== 'sip' || !held01(L.t / L.dur)) return;
+  G.slosh = Math.min(1.3, G.slosh * 0.6 + k); G.sloshT = 0; sound.spill();
+  const m = desk.mugObj; let n = Math.round(k * (6 + Math.random() * 3));
+  for (const d of drops) { if (d.live) continue; if (n-- <= 0) break;
+    const a = Math.random() * Math.PI * 2; d.live = true; d.r = 0.022 + Math.random() * 0.033;
+    d.p.set(Math.cos(a) * 0.40, 0.98, Math.sin(a) * 0.40).applyQuaternion(m.quaternion).add(m.position);
+    d.v.set(Math.cos(a) * (0.5 + Math.random()) - (1.62 + m.position.x) * 0.5, 2.2 + Math.random() * 2.6, Math.sin(a) * (0.6 + Math.random()) - 0.8 - 2.0 * Math.random() * clamp(m.position.z)); // mostly forwards, on to the finished forms
+  }
+}
+const _dm = new THREE.Matrix4(), _dq = new THREE.Quaternion(), _ds = V(1, 1, 1), _dl = V(0, 0, 0);
+function stepSpill(dt) {
+  G.sloshT += dt; G.slosh *= Math.exp(-4.2 * dt); const s = G.slosh; desk.coffee.rotation.set(-Math.PI / 2 + Math.sin(G.sloshT * 17) * 0.2 * s, Math.sin(G.sloshT * 21) * 0.2 * s, 0);
+  let n = 0;
+  for (const d of drops) { if (!d.live) continue;
+    d.v.y -= 34 * dt; d.p.addScaledVector(d.v, dt); const big = d.r * (2.2 + Math.random() * 2);
+    for (const sh of [G.outTops.at(-1), G.fall ? null : G.top]) { if (!sh || !d.live || d.p.y > sh.mesh.position.y) continue; sh.mesh.worldToLocal(_dl.copy(d.p)); if (Math.abs(_dl.x) < PW / 2 && Math.abs(_dl.z) < PH / 2) { sh.spill(_dl.x, _dl.z, big); d.live = false; } }
+    if (d.live && d.p.y <= 0) { d.live = false; if (d.p.z < 3.8) { const m = stains[stainN++ % stains.length]; m.visible = true; m.position.set(d.p.x, 0.006 + (stainN % 40) * 0.00005, d.p.z); m.rotation.z = Math.random() * 6.28; m.scale.setScalar(big * 2.7); } }
+    if (d.live) { _dq.setFromUnitVectors(UP, _dl.copy(d.v).normalize()); _ds.set(d.r, d.r * (1 + Math.min(1.2, d.v.length() * 0.12)), d.r); dropMesh.setMatrixAt(n++, _dm.compose(d.p, _dq, _ds)); }
+  }
+  dropMesh.count = n; dropMesh.instanceMatrix.needsUpdate = true;
 }
 const paperElbow = (g) => V(-2.7 + (g.x + 0.4) * 0.6, 0.75 + g.y * 0.4, 6.9);
 

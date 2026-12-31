@@ -4,7 +4,7 @@ import { PW, PH } from './forms.js';
 
 export const STAMP_W = 1.16, STAMP_H = 0.471;
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
-const NX = 14, NZ = 22, IMP = 8;
+const NX = 14, NZ = 22, IMP = 8, SPILL = 8;
 export const THICK = 0.0135;
 
 export class Sheet {
@@ -13,17 +13,26 @@ export class Sheet {
     this.base = this.geo.attributes.position.array.slice();
     this.imp = Array.from({ length: IMP }, () => new THREE.Vector4(0, 0, 0, 0));
     this.impX = Array.from({ length: IMP }, () => new THREE.Vector4(0, 0, 0, 0)); // seed, wetness, tiltx, tilty
+    this.spills = Array.from({ length: SPILL }, () => new THREE.Vector4(0, 0, 0, 0)); this.spillN = 0; // x, z, radius, seed
     const m = this.mat = new THREE.MeshStandardMaterial({ color: 0xf1f0ec, roughness: 0.82, side: THREE.DoubleSide, envMapIntensity: 0.8 });
     m.map = new THREE.Texture();
     m.onBeforeCompile = (s) => {
-      Object.assign(s.uniforms, { uImp: { value: this.imp }, uImpX: { value: this.impX }, uMask: { value: mask } });
+      Object.assign(s.uniforms, { uImp: { value: this.imp }, uImpX: { value: this.impX }, uMask: { value: mask }, uSpill: { value: this.spills } });
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', `#include <common>\nuniform vec4 uImp[${IMP}];uniform vec4 uImpX[${IMP}];uniform sampler2D uMask;float gInk=0.;float gWet=0.;`)
+        .replace('#include <common>', `#include <common>\nuniform vec4 uImp[${IMP}];uniform vec4 uImpX[${IMP}];uniform sampler2D uMask;float gInk=0.;float gWet=0.;uniform vec4 uSpill[${SPILL}];`)
         .replace('#include <map_fragment>', `
 if(!gl_FrontFacing){diffuseColor.rgb*=vec3(.93,.925,.90);}
 else{
  #include <map_fragment>
  vec2 sp=vec2((vMapUv.x-.5)*${PW.toFixed(2)},(.5-vMapUv.y)*${PH.toFixed(2)});
+ for(int i=0;i<${SPILL};i++){ // coffee: a blotch with a dark dried rim
+  float R=uSpill[i].z;if(R<=0.)continue;
+  vec2 d=sp-uSpill[i].xy;if(dot(d,d)>R*R*2.5)continue;
+  float an=atan(d.y,d.x),sd=uSpill[i].w;
+  float r=length(d)/(R*(1.+.13*sin(an*3.+sd)+.09*sin(an*5.-sd*2.)+.05*sin(an*9.+sd*3.)));
+  float in_=smoothstep(1.,.9,r),rim=smoothstep(.62,.93,r)*in_;
+  diffuseColor.rgb*=mix(vec3(1.),vec3(.46,.27,.12),in_*.66+rim*.34);gWet=max(gWet,in_*.55);
+ }
  for(int i=0;i<${IMP};i++){
   if(uImp[i].w<=0.)continue;
   vec2 d=sp-uImp[i].xy;float c=cos(uImp[i].z),s=sin(uImp[i].z);d=vec2(c*d.x-s*d.y,s*d.x+c*d.y);
@@ -45,6 +54,7 @@ else{
   assign(tex, form) {
     this.mat.map = tex; this.form = form; this.count = 0; this.valid = false; this.quality = null;
     for (const v of this.imp) v.w = 0;
+    for (const v of this.spills) v.z = 0;
     this.curl = [0, 1, 2, 3].map(() => Math.random() * 0.03 + 0.004);
     this.bend(0, 0, 0);
     this.mesh.visible = true;
@@ -55,6 +65,8 @@ else{
     this.imp[i].set(lx, lz, ang, strength);
     this.impX[i].set(Math.random(), 1, (Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.9);
   }
+
+  spill(lx, lz, r) { this.spills[this.spillN++ % SPILL].set(lx, lz, r, Math.random() * 6.28); }
 
   dry(dt) { for (const v of this.impX) v.y = Math.max(0, v.y - dt * 0.8); }
 
