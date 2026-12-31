@@ -1,0 +1,349 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { EXRLoader } from 'three/examples/jsm/loaders/EXRLoader.js';
+import handR from '../assets/hand-right.glb';
+import handL from '../assets/hand-left.glb';
+import envFile from '../assets/office-light.exr';
+import { stampMask, woodTextures, canvas } from './textures.js';
+import { drawForm, FORM_COUNT, PH } from './forms.js';
+import { Sheet, Stack } from './paper.js';
+import { Desk, Room, contact } from './office.js';
+import { buildStamp, buildPad } from './stamp.js';
+import { Hand, lerpPose } from './hands.js';
+import { Sound } from './audio.js';
+
+// ---------------------------------------------------------------- tuning
+const SHIFT = 120;                    // seconds of play for 08:00 - 16:00
+const PERIOD = [2.75, 1.0];          // seconds per form, start and end of shift
+const SPEED = [2.0, 4.2];             // stamp sweep speed
+const PILE = 15;                      // forms in a pile
+const PILE_X = 0, OUT_X = -2.36;
+const PAD = new THREE.Vector3(2.12, 0.15, 0.62);
+const HOVER = 0.62;                   // stamp height above the paper while sweeping
+const HIT = { perfect: 0.085, good: 0.2, ok: 0.38 };
+
+const $ = (id) => document.getElementById(id);
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const mix = (a, b, t) => a + (b - a) * t;
+const ease = (t) => t * t * (3 - 2 * t);
+const sstep = (a, b, x) => ease(clamp((x - a) / (b - a)));
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+
+// ---------------------------------------------------------------- hand poses
+const GRIP = { index: [0, 56, 82, 48, 0], middle: [0, 60, 84, 48, 0], ring: [3, 63, 84, 48, 0], pinky: [6, 66, 80, 46, 0], thumb: [[-14, 14, 0], [-22, 0, 0], [-34, 0, 0]] };
+const PINCH = { index: [0, 12, 14, 4, 3], middle: [0, 14, 15, 4, 0], ring: [0, 18, 18, 8, -2], pinky: [0, 22, 24, 12, -6], thumb: [[-22, 22, 0], [-12, 0, 0], [-8, 0, 0]] };
+const OPEN = { index: [0, 8, 14, 8, 4], middle: [0, 10, 16, 8, 0], ring: [0, 14, 18, 10, -2], pinky: [0, 16, 22, 12, -7], thumb: [[-4, 6, 0], [-4, 0, 0], [-4, 0, 0]] };
+
+const sound = new Sound();
+let renderer, scene, camera, room, desk, key, stampRig, right, left, stampShadow;
+let sheets = [], textures = [], forms = [], pile, out, outShadow, dust, mobile, quality = 1;
+const G = window.__migri = { mode: 'load' };
+
+// ---------------------------------------------------------------- set-up
+async function boot() {
+  mobile = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600;
+  await Promise.all(['800 40px "Barlow Condensed"', '600 40px "Barlow Condensed"', '400 20px "Public Sans"', '700 20px "Public Sans"', '800 20px "Public Sans"', '400 20px "Courier Prime"', '500 20px Caveat', '600 20px Caveat', '700 20px Caveat', '400 20px "Homemade Apple"'].map((f) => document.fonts.load(f, 'DENIED Åä')));
+  const step = async (n) => { $('bar').style.width = `${n}%`; await new Promise((r) => setTimeout(r, 0)); };
+  await step(8);
+  renderer = new THREE.WebGLRenderer({ canvas: $('view'), antialias: true, powerPreference: 'high-performance' });
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 0.84;
+  scene = new THREE.Scene(); camera = new THREE.PerspectiveCamera(56, 1, 0.1, 80);
+
+  const bytes = (b) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+  const ex = new EXRLoader().parse(bytes(envFile)); const et = new THREE.DataTexture(ex.data, ex.width, ex.height, ex.format, ex.type);
+  et.mapping = THREE.EquirectangularReflectionMapping; et.colorSpace = THREE.LinearSRGBColorSpace; et.minFilter = et.magFilter = THREE.LinearFilter; et.flipY = false; et.needsUpdate = true;
+  const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromEquirectangular(et).texture; pm.dispose(); et.dispose();
+  await step(20);
+  desk = new Desk(); scene.add(desk.group); await step(45);
+  room = new Room(renderer); await step(52);
+
+  key = new THREE.DirectionalLight(0xe6eeff, 2); key.position.set(-6.5, 9, -5.5); key.castShadow = true;
+  key.shadow.mapSize.setScalar(mobile ? 2048 : 3072); Object.assign(key.shadow.camera, { left: -7, right: 7, top: 6, bottom: -6, near: 1, far: 24 }); key.shadow.bias = -0.0004; key.shadow.normalBias = 0.012; key.shadow.radius = 5; scene.add(key, key.target);
+  const lamp = desk.lampLight; lamp.castShadow = true; lamp.shadow.mapSize.setScalar(1024); lamp.shadow.camera.near = 0.6; lamp.shadow.bias = -0.0006; lamp.shadow.normalBias = 0.015; lamp.shadow.radius = 6;
+
+  // forms
+  const mask = stampMask();
+  for (let i = 0; i < FORM_COUNT; i++) {
+    const f = drawForm(i, mobile ? 0.8 : 1); const t = new THREE.CanvasTexture(f.canvas); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    renderer.initTexture(t); f.canvas.width = f.canvas.height = 1; f.canvas = null; // the GPU has its copy
+     forms.push(f); textures.push(t);
+    if (i % 3 === 2) await step(55 + i * 2);
+  }
+  for (let i = 0; i < 6; i++) { const s = new Sheet(mask); scene.add(s.mesh); sheets.push(s); }
+  pile = new Stack(PILE + 2, PILE_X, 0); out = new Stack(160, OUT_X, 0.02, 0.8); scene.add(pile.group, out.group);
+  pile.shadow = contact(2.62, 3.5, false, 0.75); scene.add(pile.shadow);
+  outShadow = contact(2.62, 3.5, false, 0.75); outShadow.position.x = OUT_X; outShadow.material.opacity = 0; scene.add(outShadow);
+
+  // hands and stamp
+  const parse = (b) => new Promise((ok, no) => new GLTFLoader().parse(bytes(b), '', ok, no));
+  const [gr, gl] = await Promise.all([parse(handR), parse(handL)]);
+  const o = { renderer, texSize: mobile ? 768 : 1024 };
+  right = new Hand(gr, false, o); left = new Hand(gl, true, { ...o, watch: true }); scene.add(right.root, left.root);
+  right.setPose(GRIP); right.rot = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.10, 0.50, -1.36));
+  left.group.rotation.set(-0.22, -0.16, 0.10); left.setPose(PINCH);
+  left.group.updateMatrixWorld(true); left.tip = left.jointPos('index-finger-tip').add(left.jointPos('middle-finger-tip')).multiplyScalar(0.5);
+  await step(90);
+  stampRig = new THREE.Group(); stampRig.add(buildStamp(woodTextures(256, 256, [120, 70, 40], [190, 130, 84]).map)); scene.add(stampRig);
+  const padObj = buildPad(); padObj.position.set(PAD.x, 0, PAD.z); scene.add(padObj); const pc = contact(2.1, 1.4, false, 0.7); pc.position.set(PAD.x, 0.004, PAD.z); scene.add(pc);
+  stampShadow = contact(1.75, 1.0, false, 0.5); stampShadow.material.depthTest = true; stampShadow.renderOrder = 3; scene.add(stampShadow);
+
+  // dust kicked up by falling piles
+  const [dc, dx] = canvas(64, 64); const dg = dx.createRadialGradient(32, 32, 0, 32, 32, 32); dg.addColorStop(0, 'rgba(255,250,240,1)'); dg.addColorStop(1, 'rgba(255,250,240,0)'); dx.fillStyle = dg; dx.fillRect(0, 0, 64, 64); const dt = new THREE.CanvasTexture(dc);
+  dust = Array.from({ length: 34 }, () => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: dt, transparent: true, depthWrite: false, opacity: 0, color: 0xd8cfc0 })); s.visible = false; scene.add(s); return s; });
+
+  addEventListener('resize', resize); resize(); reset(); step1(0);
+  renderer.compile(scene, camera); await step(100);
+  G.mode = 'title'; document.body.dataset.mode = 'title'; best();
+  if (!G.manual) requestAnimationFrame(loop);
+}
+
+let lookAt = V(0, 0, 0); let camBase = V(0, 0, 0);
+function resize() {
+  const w = innerWidth, h = innerHeight, a = w / h;
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2) * quality); renderer.setSize(w, h, false);
+  camera.aspect = a; camBase = V(0.06, 4.75, 3.75); const dist = Math.hypot(4.75, 3.75);
+  const need = 2 * Math.atan(2.85 / dist / a) * 180 / Math.PI; const fov = clamp(Math.max(54, need), 54, 92); camera.fov = fov;
+  const pitch = Math.max(27, 67 - fov / 2) * Math.PI / 180; lookAt = V(camBase.x, camBase.y - Math.sin(pitch) * 6, camBase.z - Math.cos(pitch) * 6);
+  camera.position.copy(camBase); camera.lookAt(lookAt); camera.updateProjectionMatrix(); room.resize(w, h); G.bgAge = 9;
+}
+
+// ---------------------------------------------------------------- game state
+let deck = [];
+function nextForm() { if (!deck.length) { deck = forms.map((_, i) => i).sort(() => Math.random() - 0.5); if (deck.at(-1) === G.lastForm) deck.reverse(); } return (G.lastForm = deck.pop()); }
+
+function reset() {
+  Object.assign(G, {
+    time: 0, t: G.t || 0, score: 0, streak: 0, bestStreak: 0, denied: 0, granted: 0, perfect: 0, queue: 14302, shake: 0, bgAge: 9,
+    clock: 0, blocked: false, buffered: false, ending: 0, fall: null, last: null, sign: 412,
+    R: { state: 'rest', t: 0, pos: PAD.clone(), vx: 0, dir: -1, tilt: 0 }, L: { phase: 'wait', t: 0, grip: V(0, 0, 0), open: 0 },
+  });
+  sheets.forEach((s) => { s.mesh.visible = false; s.busy = false; }); out.items = []; out.rebuild(); outShadow.material.opacity = 0; G.outTops = []; G.moving = null; pile.items = []; G.top = null;
+  fillPile(); G.L.grip.copy(gripOf(G.top));
+  G.dayN = -1; hud(true); desk.setSign(412); refreshScreen();
+}
+
+function takeSheet() { const s = sheets.find((q) => !q.busy); s.busy = true; return s; }
+function showTop() {
+  const it = pile.items.at(-1); if (!it) { G.top = null; return; }
+  const s = takeSheet(), f = nextForm(); s.assign(textures[f], forms[f]); s.item = it;
+  s.mesh.position.set(pile.x + it.dx, pile.height() + 0.002 + pile.group.position.y, pile.z + it.dz); s.mesh.rotation.y = it.r; G.top = s; s.mesh.updateMatrixWorld();
+}
+function fillPile() { pile.items = Array.from({ length: PILE }, () => Stack.jitter(0.055)); pile.group.position.y = 0; pile.rebuild(); showTop(); }
+
+const GX = -0.42, GZ = PH / 2 - 0.13;
+function gripOf(s, v = V(0, 0, 0)) { if (!s) return v.set(PILE_X + GX, 0.05, GZ); return s.mesh.localToWorld(v.set(GX, 0, GZ)); }
+
+const prog = () => clamp(G.time / SHIFT);
+const period = () => PERIOD[0] * Math.pow(PERIOD[1] / PERIOD[0], prog());
+const speed = () => mix(SPEED[0], SPEED[1], prog());
+
+function press() {
+  if (G.mode !== 'play' || G.ending) return;
+  const R = G.R;
+  if (R.state === 'sweep') { R.state = 'down'; R.t = 0; R.y0 = R.pos.y; }
+  else if (R.state === 'rest' && !G.blocked) startSweep();
+  else G.buffered = true;
+}
+function startSweep() { const R = G.R; R.state = 'sweep'; R.t = 0; R.dir = -1; R.vx = 0; R.from = R.pos.clone(); G.buffered = false; sound.whoosh(); }
+
+function impact() {
+  const R = G.R, s = G.top; G.shake = 1; sound.stamp();
+  const ang = (Math.random() - 0.5) * 0.09;
+  if (!s) return;
+  const p = s.mesh.worldToLocal(V(R.pos.x, 0, R.pos.z)); s.print(p.x, p.z, ang + s.mesh.rotation.y, 0.93 + Math.random() * 0.12);
+  const dx = Math.abs(p.x - s.form.spot.x), dz = Math.abs(p.z - s.form.spot.z); const e = Math.hypot(dx, dz * 0.6);
+  if (s.valid) { popup('Already denied', 'dim', R.pos); return; }
+  const q = e < HIT.perfect ? 'perfect' : e < HIT.good ? 'good' : e < HIT.ok ? 'ok' : null;
+  if (!q) { G.streak = 0; popup('Missed the box!', 'bad', R.pos); hud(); return; }
+  s.valid = true; s.quality = q; G.streak++; G.bestStreak = Math.max(G.bestStreak, G.streak); if (q === 'perfect') G.perfect++;
+  const mult = multiplier(); const pts = { perfect: 100, good: 60, ok: 30 }[q] * mult; G.score += pts; G.denied++; G.queue--;
+  if (q === 'perfect') sound.perfect(G.streak);
+  popup(`${{ perfect: 'Perfect', good: 'Denied', ok: 'Crooked, but valid' }[q]} +${pts}`, q, R.pos);
+  G.last = { ...s.form, ok: true }; refreshScreen(); hud();
+}
+const multiplier = () => 1 + Math.min(4, Math.floor(G.streak / 5));
+
+function leaves(s) { // the left hand took the form away
+  if (s.valid) return;
+  G.granted++; G.queue--; G.streak = 0; G.score = Math.max(0, G.score - 50); sound.granted(); desk.setSign(0);
+  popup('Permit granted by accident! −50', 'granted', s.mesh.position); G.last = { ...s.form, ok: false }; refreshScreen(); hud();
+}
+
+// ---------------------------------------------------------------- simulation
+function step1(dt) {
+  G.t += dt; const playing = G.mode === 'play';
+  if (playing && !G.ending) { G.time += dt; if (G.time >= SHIFT) { G.time = SHIFT; G.ending = 0.001; sound.bell(); G.R.state === 'sweep' && toRest(); } }
+  if (G.ending && playing) { G.ending += dt; if (G.ending > 1.9) finish(); }
+  stepLeft(dt, playing); stepRight(dt); stepFall(dt);
+  for (const s of sheets) if (s.busy) s.dry(dt);
+  desk.update(G.t, dt); ambience(dt);
+  for (const d of dust) if (d.visible) { const u = d.userData; u.t += dt; const k = u.t / u.life; if (k > 1) { d.visible = false; continue; } d.position.addScaledVector(u.v, dt); u.v.multiplyScalar(Math.exp(-3.2 * dt)); d.scale.setScalar(u.s * (0.5 + k * 1.8)); d.material.opacity = 0.2 * (1 - k) * (1 - k); }
+  { const n = pile.items.length; const y = pile.group.position.y; pile.shadow.material.opacity = 0.75 * (n ? Math.max(0, 1 - y / 5) * clamp(0.25 + n / 9) : 0); pile.shadow.scale.setScalar(1 + y * 0.12); }
+  // daylight
+  const day = playing || G.mode === 'over' ? prog() : 0.42; if (Math.abs(day - G.dayN) > 0.004) { G.dayN = day; setDay(day); }
+  // camera: breathing, a lean towards the work and the thump of the stamp
+  G.shake *= Math.exp(-13 * dt); const b = Math.sin(G.t * 1.1) * 0.012;
+  camera.position.set(camBase.x + (G.R.pos.x - 1) * 0.035, camBase.y + b - G.shake * 0.035, camBase.z);
+  camera.lookAt(lookAt.x + (G.R.pos.x - 1) * 0.02, lookAt.y + b * 0.5 + G.shake * 0.05 * Math.sin(G.t * 70), lookAt.z);
+  camera.rotation.z += G.shake * 0.004 * Math.sin(G.t * 55);
+  if (playing) { const m = 480 + Math.floor(prog() * 480); const c = `${String(m / 60 | 0).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; if (c !== G.clockText) { G.clockText = c; $('clock').textContent = c; } }
+}
+
+function stepLeft(dt, playing) {
+  const L = G.L, T = period(); L.t += dt; if (playing && !G.ending) G.clock += dt;
+  const g = V(0, 0, 0); let open = 0, lift = 0;
+  if (L.phase === 'carry') {
+    const s = G.moving, t = clamp(L.t / L.dur), e = ease(Math.pow(t, 0.9)); const m = L.m;
+    const yaw = mix(m.r0, m.r1, e) - 0.16 * Math.sin(Math.PI * t) ; const r = mix(m.r0, m.r1, e);
+    const cx = mix(m.p0.x, m.p1.x, e), cz = mix(m.p0.z, m.p1.z, e) + 0.12 * Math.sin(Math.PI * t);
+    const up = m.p1.y > m.p0.y; const y = mix(m.p0.y, m.p1.y, up ? sstep(0, 0.4, t) : sstep(0.5, 1, t));
+    const amp = 0.52 * Math.pow(Math.sin(Math.PI * clamp(t * 1.02)), 0.75);
+    const c = Math.cos(r), sn = Math.sin(r), cy = Math.cos(yaw), sy = Math.sin(yaw);
+    g.set(cx + c * GX + sn * GZ, y, cz - sn * GX + c * GZ);
+    s.mesh.position.set(g.x - cy * GX - sy * GZ, y, g.z + sy * GX - cy * GZ); s.mesh.rotation.y = yaw;
+    s.bend(amp, GX, 0.035 * Math.sin(Math.PI * t), -L.t * 17);
+    g.y += amp;
+    if (t >= 1) {
+      s.bend(0, GX, 0); s.mesh.position.set(m.p1.x, m.p1.y, m.p1.z); s.mesh.rotation.y = m.r1; out.items.push(m.item); out.rebuild(); outShadow.material.opacity = 0.75 * clamp(out.items.length / 14); sound.settle();
+      G.outTops.push(s); if (G.outTops.length > 1) { const o = G.outTops.shift(); o.busy = false; o.mesh.visible = false; }
+      G.moving = null; L.phase = 'return'; L.t = 0; L.dur = clamp(T * 0.27, 0.27, 0.6); L.from = g.clone();
+    }
+  } else if (L.phase === 'return') {
+    const t = clamp(L.t / L.dur), e = ease(t); const to = home(); g.copy(L.from).lerp(to, e); lift = 0.42 * Math.sin(Math.PI * t); g.z += 0.35 * Math.sin(Math.PI * t); open = Math.sin(Math.PI * Math.min(1, t * 1.15));
+    if (t >= 1) { L.phase = 'wait'; L.t = 0; }
+  } else {
+    g.copy(home()); open = G.fall ? 0.8 : 0;
+    g.copy(L.last || g).lerp(g, 1 - Math.exp(-14 * dt));
+    if (playing && !G.ending && !G.blocked && G.top && G.clock >= T && !['down', 'hold'].includes(G.R.state)) return startCarry(T);
+  }
+  (L.last ??= V(0, 0, 0)).copy(g); placeLeft(g, lift, open);
+}
+const home = () => (G.top && !G.fall ? gripOf(G.top) : V(PILE_X + GX - 0.35, 0.55, GZ + 0.55));
+
+function startCarry(T) {
+  const s = G.top, L = G.L; pile.items.pop(); pile.rebuild(); G.moving = s; G.top = null; leaves(s);
+  const it = Stack.jitter(0.13); L.m = { p0: s.mesh.position.clone(), r0: s.mesh.rotation.y, item: it, r1: it.r, p1: V(out.x + it.dx, out.height(out.items.length + 1) + 0.003, out.z + it.dz) };
+  L.phase = 'carry'; L.t = 0; L.dur = clamp(T * 0.33, 0.33, 0.68); G.clock = 0; sound.paper(0.5 / L.dur);
+  if (pile.items.length) showTop(); else { G.fall = { t: -0.12, y: 8, v: 0 }; G.blocked = true; if (G.R.state === 'sweep') toRest(); }
+}
+
+function stepFall(dt) {
+  const f = G.fall; if (!f) return; f.t += dt; if (f.t < 0) return;
+  if (!f.made) { f.made = true; pile.items = Array.from({ length: PILE }, () => Stack.jitter(0.055)); pile.group.position.y = f.y; pile.rebuild(); showTop(); sound.fall(); }
+  f.v += 58 * dt; f.y -= f.v * dt;
+  if (f.y <= 0) {
+    f.y = 0; if (!f.hit) { f.hit = true; G.shake = 2.6; sound.slam(); puff(); f.v = -f.v * 0.10; f.y = 0.001; } else { G.fall = null; G.blocked = false; G.clock = 0; if (G.buffered && G.R.state === 'rest') startSweep(); }
+  }
+  pile.group.position.y = f.y; if (G.top) { G.top.mesh.position.y = pile.height() + 0.002 + f.y; G.top.bend(clamp(f.v * 0.012, 0, 0.12), 0, clamp(f.v * 0.004, 0, 0.05), f.t * 30); if (!G.fall) G.top.bend(0, 0, 0); G.top.mesh.updateMatrixWorld(); }
+}
+function puff() { for (const d of dust) { const a = Math.random() * 6.28; const c = Math.cos(a), s = Math.sin(a); d.position.set(PILE_X + clamp(c * 1.9, -1.1, 1.1), 0.06 + Math.random() * 0.1, clamp(s * 2.4, -1.5, 1.5)); d.userData = { t: 0, life: 0.5 + Math.random() * 0.6, s: 0.35 + Math.random() * 0.5, v: V(c * (2 + Math.random() * 3), 0.3 + Math.random() * 0.8, s * (2 + Math.random() * 3)) }; d.visible = true; } }
+
+function toRest() { const R = G.R; R.state = 'return'; R.t = 0; R.from = R.pos.clone(); R.dur = clamp(period() * 0.17, 0.2, 0.42) * (0.6 + 0.4 * clamp((PAD.x - R.pos.x) / 2)); }
+
+const _spot = V(0, 0, 0);
+function stepRight(dt) {
+  const R = G.R; R.t += dt; const topY = pile.height() + 0.004; const x0 = R.pos.x;
+  if (R.state === 'sweep') {
+    const v = speed(); R.vx += (R.dir * v - R.vx) * (1 - Math.exp(-dt * 16)); R.pos.x += R.vx * dt;
+    if (R.pos.x < -0.98) R.dir = 1; else if (R.pos.x > 1.05 && R.dir > 0) R.dir = -1;
+    if (G.top) G.top.mesh.localToWorld(_spot.set(G.top.form.spot.x, 0, G.top.form.spot.z));
+    R.pos.z += (_spot.z - R.pos.z) * (1 - Math.exp(-dt * 13)); R.pos.y += (topY + HOVER - R.pos.y) * (1 - Math.exp(-dt * 17));
+  } else if (R.state === 'down') {
+    const t = clamp(R.t / 0.062); R.pos.y = mix(R.y0, topY, t * t); if (t >= 1) { R.state = 'hold'; R.t = 0; impact(); }
+  } else if (R.state === 'hold') {
+    R.pos.y = topY; if (R.t > 0.075) { toRest(); if (G.buffered && !G.blocked) startSweep(); }
+  } else if (R.state === 'return') {
+    const t = clamp(R.t / R.dur), e = ease(t); R.pos.x = mix(R.from.x, PAD.x, e); R.pos.z = mix(R.from.z, PAD.z, e); R.pos.y = mix(R.from.y, PAD.y, e * e) + 0.55 * Math.sin(Math.PI * Math.pow(t, 0.8));
+    if (G.buffered && !G.blocked && t > 0.35) startSweep(); else if (t >= 1) { R.state = 'rest'; R.t = 0; R.pos.copy(PAD); sound.pad(); }
+  } else if (G.buffered && !G.blocked && G.mode === 'play' && !G.ending) startSweep();
+  const vx = dt ? (R.pos.x - x0) / dt : 0; R.tilt += (clamp(-vx * 0.028, -0.13, 0.13) * (R.state === 'down' || R.state === 'hold' ? 0 : 1) - R.tilt) * (1 - Math.exp(-dt * 18));
+  placeRight();
+}
+
+const HC = V(0.06, -0.335, -0.86), HP = V(0, 1.12, 0), _q = new THREE.Quaternion(), _v = V(0, 0, 0), UP = V(0, 1, 0);
+function placeRight() {
+  const R = G.R; const idle = R.state === 'rest' ? 1 : 0; const br = Math.sin(G.t * 1.7) * 0.004 * idle;
+  stampRig.position.copy(R.pos); stampRig.position.y += br; stampRig.rotation.set((R.state === 'sweep' ? 0.05 : 0), 0, R.tilt); stampRig.updateMatrixWorld();
+  right.group.quaternion.copy(_q.setFromEuler(stampRig.rotation)).multiply(right.rot);
+  stampRig.localToWorld(_v.copy(HP)); right.group.position.copy(_v).sub(_v.copy(HC).applyQuaternion(right.group.quaternion)); right.group.updateMatrixWorld(true);
+  const k = R.pos.x - PAD.x; right.aimArm(V(6.1 + k * 0.62, 0.9 + R.pos.y * 0.35, 4.9 + (R.pos.z - PAD.z) * 0.6), UP);
+  // soft shadow straight below the stamp helps aiming
+  const over = R.pos.x < 1.35; const gy = over ? pile.height() + pile.group.position.y + 0.008 : 0.01; const h = R.pos.y - gy; stampShadow.position.set(R.pos.x, gy, R.pos.z); stampShadow.scale.setScalar(1 + h * 0.12); stampShadow.material.opacity = R.pos.x > 1.7 || G.fall ? 0 : clamp(0.62 - h * 0.35, 0, 0.62);
+}
+
+const pz = {};
+function placeLeft(g, lift, open) {
+  const L = G.L; L.open += (open - L.open) * 0.35; lerpPose(PINCH, OPEN, clamp(L.open), pz);
+  if (L.phase === 'wait' && !G.fall) { // impatient fingers
+    ['index', 'middle', 'ring', 'pinky'].forEach((f, i) => { const k = Math.max(0, Math.sin(G.t * 7 - i * 0.75)) * (Math.sin(G.t * 0.9) > 0.2 ? 1 : 0); pz[f][1] -= k * 9; });
+  }
+  left.setPose(pz); left.group.position.copy(g).sub(left.tip); left.group.position.y += 0.05 + lift; left.group.updateMatrixWorld(true);
+  left.aimArm(V(-2.7 + (g.x + 0.4) * 0.6, 0.75 + g.y * 0.4, 6.9), UP);
+}
+
+let nextKey = 1, nextRing = 14;
+function ambience(dt) {
+  if ((nextKey -= dt) < 0) { sound.key(); nextKey = Math.random() < 0.12 ? 1 + Math.random() * 2.5 : 0.07 + Math.random() * 0.16; }
+  if (G.mode === 'play' && (nextRing -= dt) < 0) { sound.ring(); G.ringT = 1.4; nextRing = 22 + Math.random() * 20; }
+  if (G.ringT > 0) { G.ringT -= dt; const on = Math.sin(G.t * 40) > 0; desk.phoneLed.color.setHex(on ? 0xff3020 : 0x3a0906); desk.handset.position.x = -0.55 + (G.ringT > 0 ? Math.sin(G.t * 90) * 0.008 : 0); }
+}
+
+function setDay(day) {
+  room.setDay(day); const s = room.sun; const warm = new THREE.Color(0xffd9b0), cool = new THREE.Color(0xdfe9ff), night = new THREE.Color(0x7d9be0);
+  key.color.copy(night).lerp(cool, clamp(s * 1.5)).lerp(warm, clamp(s - 0.75) * 0.8); key.intensity = 0.4 + 2.5 * s;
+  scene.environmentIntensity = 0.55 + 0.40 * s; desk.lampLight.intensity = 40 - 16 * s; G.bgAge = 9;
+}
+
+// ---------------------------------------------------------------- interface
+function popup(text, cls, p) {
+  const v = V(p.x, p.y + 0.35, p.z - 0.55).project(camera); const e = document.createElement('div'); e.className = `pop ${cls}`; e.textContent = text;
+  e.style.left = `${clamp((v.x + 1) / 2 * innerWidth, 120, innerWidth - 120)}px`; e.style.top = `${(1 - v.y) / 2 * innerHeight}px`; $('pops').append(e); setTimeout(() => e.remove(), 1000);
+}
+function hud(snap) {
+  $('score').textContent = G.score.toLocaleString('en-US'); $('mult').textContent = `×${multiplier()}`; $('mult').classList.toggle('hot', multiplier() > 1);
+  $('nd').textContent = G.denied; $('ng').textContent = G.granted; if (snap) $('clock').textContent = G.clockText = '08:00';
+}
+function refreshScreen() { desk.drawScreen({ denied: G.denied, granted: G.granted, queue: G.queue, last: G.last }); }
+function best() { const b = +localStorage.getItem('migri-best') || 0; $('best').textContent = b ? `Best shift: ${b.toLocaleString('en-US')}` : ''; return b; }
+
+function start() { sound.unlock(); reset(); G.mode = 'play'; document.body.dataset.mode = 'play'; }
+function finish() {
+  G.mode = 'over'; document.body.dataset.mode = 'over'; const n = G.denied + G.granted, rate = n ? G.denied / n : 0, pr = G.denied ? G.perfect / G.denied : 0;
+  const old = +localStorage.getItem('migri-best') || 0; const rec = G.score > old; if (rec) localStorage.setItem('migri-best', G.score);
+  const g = rate >= 0.97 && pr >= 0.45 ? ['Director General material', 'Nobody got past you. The minister has asked for your number.']
+    : rate >= 0.9 ? ['Senior Refusal Officer', 'Firm, fast and entirely without follow-up questions.']
+      : rate >= 0.72 ? ['Refusal Officer', 'Solid work. A few people did manage to stay in the country.']
+        : rate >= 0.4 ? ['Trainee', 'You hesitate. We noticed. Please see the poster about hesitating.']
+          : ['Suspiciously humane', `${G.granted} people can stay, thanks to you. Please hand in your stamp.`];
+  $('grade').textContent = g[0]; $('quote').textContent = `“${g[1]}”`; $('rs').textContent = G.score.toLocaleString('en-US'); $('rd').textContent = G.denied; $('rp').textContent = G.perfect; $('rg').textContent = G.granted; $('rk').textContent = G.bestStreak;
+  $('rec').textContent = rec ? 'New best shift' : !old ? '' : `Best shift: ${Math.max(old, G.score).toLocaleString('en-US')}`; best(); $('again').disabled = true; setTimeout(() => { $('again').disabled = false; }, 700);
+}
+function pause(on) { if (on && G.mode === 'play') { G.mode = 'pause'; document.body.dataset.mode = 'pause'; } else if (!on && G.mode === 'pause') { G.mode = 'play'; document.body.dataset.mode = 'play'; sound.unlock(); prev = 0; } }
+
+function bind() {
+  $('start').onclick = start; $('again').onclick = start; $('pauseb').onclick = () => pause(true); $('paused').onclick = () => pause(false);
+  const lab = () => { $('soundb').setAttribute('aria-label', sound.on ? 'Mute sound' : 'Turn sound on'); $('soundb').classList.toggle('off', !sound.on); }; lab(); $('soundb').onclick = () => { sound.unlock(); sound.toggle(); lab(); };
+  $('view').addEventListener('pointerdown', (e) => { e.preventDefault(); if (e.button) return; sound.unlock(); press(); });
+  addEventListener('keydown', (e) => { if (e.repeat) return; if (e.code === 'Escape' || e.code === 'KeyP') return pause(G.mode === 'play'); if (e.code !== 'Space' && e.code !== 'Enter') return; if (e.target.closest?.('button') && G.mode !== 'play') return; e.preventDefault(); if (G.mode === 'play') press(); else if (G.mode === 'title') start(); else if (G.mode === 'pause') pause(false); else if (G.mode === 'over' && !$('again').disabled) start(); });
+  addEventListener('contextmenu', (e) => e.preventDefault()); document.addEventListener('visibilitychange', () => { if (document.hidden) pause(true); });
+}
+
+// ---------------------------------------------------------------- main loop
+let prev = 0, slow = 0, frames = 0, acc = 0;
+function draw() { G.bgAge += 1; if (G.bgAge > 24) { G.bgAge = 0; } if (G.bgAge === 0 || G.bgAge >= 9 && G.bgAge < 11 || !scene.background) scene.background = room.render(camera, G.t); renderer.render(scene, camera); }
+const setShadow = (l, n) => { l.shadow.mapSize.setScalar(n); l.shadow.map?.dispose(); l.shadow.map = null; };
+const TIERS = [() => { quality = 0.85; }, () => { quality = 0.7; setShadow(key, 1536); }, () => { desk.lampLight.castShadow = false; }, () => { quality = 0.55; setShadow(key, 1024); }];
+function lighter() { const t = TIERS[G.tier = (G.tier ?? -1) + 1]; if (t) { t(); resize(); } }
+function loop(now) {
+  requestAnimationFrame(loop); if (!prev) prev = now; const raw = (now - prev) / 1000; prev = now;
+  if (G.mode !== 'pause') { let dt = Math.min(raw, 0.1); while (dt > 0) { const h = Math.min(dt, 1 / 60); step1(h); dt -= h; } }
+  draw();
+  // keep it smooth on weak devices: judge every 0.8 s and shed detail step by step
+  if (raw < 1.5) { acc += raw; frames++; if (acc > 0.8 && frames > 2) { const f = acc / frames; frames = 0; acc = 0; slow = f > 0.0215 ? slow + (f > 0.045 ? 2 : 1) : 0; if (slow >= 2) { slow = 0; lighter(); } } }
+}
+
+Object.assign(G, { info: () => ({ ...renderer.info.render }), step: step1, draw, press, start, pause, spotX: () => (G.top ? G.top.mesh.localToWorld(V(G.top.form.spot.x, 0, G.top.form.spot.z)).x : null), camera });
+G.manual = /[?&#]manual/.test(location.href);
+$('view').addEventListener('webglcontextlost', () => location.reload());
+bind(); boot().catch((e) => { console.error(e); $('loadmsg').textContent = 'This browser could not start the 3D view. Please try another browser or device.'; });
