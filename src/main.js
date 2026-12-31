@@ -127,7 +127,7 @@ function reset() {
   desk.mugObj.position.copy(desk.mugHome); desk.mugObj.quaternion.copy(desk.mugQuat);
   drops.forEach((d) => { d.live = false; }); stains.forEach((s) => { s.visible = false; });
   Object.assign(G, {
-    slosh: 0, sloshT: 0, time: 0, t: G.t || 0, score: 0, streak: 0, bestStreak: 0, perfects: 0, extra: 0, denied: 0, granted: 0, perfect: 0, queue: 14302, shake: 0, bgAge: 9,
+    sinceMood: 1, slosh: 0, sloshT: 0, time: 0, t: G.t || 0, score: 0, streak: 0, bestStreak: 0, perfects: 0, extra: 0, denied: 0, granted: 0, perfect: 0, queue: 14302, shake: 0, bgAge: 9,
     clock: 0, blocked: false, buffered: false, ending: 0, fall: null, last: null, sign: 412,
     R: { state: 'rest', t: 0, pos: PAD.clone(), vx: 0, dir: -1, tilt: 0, yaw: 0, burst: 0, hops: 0 }, L: { phase: 'wait', t: 0, grip: V(0, 0, 0), open: 0 },
   });
@@ -229,7 +229,11 @@ function stepLeft(dt, playing) {
       // time for coffee? Late in the day only while a new pile is on its way
       const free = G.fall ? T : T - G.clock - 0.06;
       if (playing && !G.ending && free >= SIP[0]) { L.phase = 'sip'; L.dur = Math.min(SIP[1], free); L.wrist = left.group.position.clone(); L.drank = false; L.down = false; return; }
+      if (playing && !G.ending && !G.fall && free > 0.45 && ++G.sinceMood >= 2 && (G.sinceMood > 2 || Math.random() < 0.6)) { startMood(L, Math.min(free, 1)); return; }
     }
+  } else if (L.phase === 'mood') {
+    if (stepMood(L)) return;
+    L.phase = 'wait'; L.t = 0; g.copy(home());
   } else if (L.phase === 'sip') {
     if (stepSip(L)) return;
     L.phase = 'wait'; L.t = 0; g.copy(home());
@@ -272,6 +276,37 @@ function stepSip(L) {
   if (u >= 1) { m.position.copy(H); m.quaternion.copy(desk.mugQuat); L.last.copy(home()); L.open = 0; return false; }
   left.setPose(pz); left.group.updateMatrixWorld(true); left.aimArm(elbow, UP); return true;
 }
+// Too busy for coffee: the left hand tells the pile what it thinks of it.
+// dir: where the fingers point, back: where the back of the hand faces, move: per-frame liveliness
+const CURL = [0, 92, 104, 66, 0];
+const facing = (dir, back) => { const z = dir.clone().normalize().negate(), y = back.clone().addScaledVector(z, -back.dot(z)).normalize(); return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(0, 0, 0).crossVectors(y, z), y, z)); };
+const MOODS = [
+  { name: 'finger', weight: 3, q: facing(V(0.10, 0.80, -0.58), V(-0.40, -0.50, -0.75)), at: V(-1.72, 0.72, 0.95), elbow: V(-3.0, 0.5, 5.6),
+    pose: { index: CURL, middle: [0, -3, 2, 2, 0], ring: CURL, pinky: CURL, thumb: [[-34, 40, 0], [-34, 0, 0], [-54, 0, 0]] },
+    move: (p, s) => { p.y += 0.17 * Math.abs(Math.sin(s * Math.PI * 2)); p.x += 0.10 * Math.abs(Math.sin(s * Math.PI * 2)); } },
+  { name: 'thumbs down', weight: 1, q: facing(V(0.80, 0.10, -0.50), V(0.35, 0.45, 0.80)), at: V(-2.15, 1.25, 0.95), elbow: V(-3.6, 1.6, 5.4),
+    pose: { index: CURL, middle: CURL, ring: CURL, pinky: CURL, thumb: [[14, -24, 0], [6, 0, 0], [6, 0, 0]] },
+    move: (p, s) => { p.y -= 0.16 * Math.abs(Math.sin(s * Math.PI * 2)); } },
+  { name: 'shoo', weight: 1, q: facing(V(0.75, 0.10, -0.62), V(0.05, 0.95, 0.2)), at: V(-2.35, 0.95, 0.75), elbow: V(-3.4, 1.0, 5.8),
+    pose: { index: [0, 20, 16, 8, 2], middle: [0, 22, 16, 8, 0], ring: [0, 24, 18, 10, -1], pinky: [0, 26, 20, 12, -3], thumb: [[-6, 0, 0], [-6, 0, 0], [-6, 0, 0]] },
+    move: (p, s, z) => { const k = 26 * Math.sin(s * Math.PI * 5); for (const f of ['index', 'middle', 'ring', 'pinky']) z[f][1] += k; } },
+  { name: 'blah blah', weight: 1, q: facing(V(0.86, 0.10, -0.45), V(0.1, 0.95, 0.25)), at: V(-2.35, 0.9, 0.7), elbow: V(-3.4, 0.8, 5.8),
+    pose: { index: [0, 26, 14, 8, -2], middle: [0, 26, 14, 8, 0], ring: [0, 26, 16, 8, 2], pinky: [0, 26, 18, 10, 4], thumb: [[-18, 34, 0], [-8, 0, 0], [-8, 0, 0]] },
+    move: (p, s, z) => { const k = 0.5 + 0.5 * Math.cos(s * Math.PI * 6); for (const f of ['index', 'middle', 'ring', 'pinky']) z[f][1] += 22 - k * 30; z.thumb[0][0] += k * 16; } },
+];
+function startMood(L, dur, pick) {
+  G.sinceMood = 0; const bag = MOODS.filter((m) => m !== G.mood).flatMap((m) => Array(m.weight).fill(m)); G.mood = pick !== undefined ? MOODS[pick] : bag[Math.random() * bag.length | 0];
+  L.phase = 'mood'; L.t = 0; L.dur = dur; L.wrist = left.group.position.clone(); sound.whoosh();
+}
+function stepMood(L) {
+  const u = clamp(L.t / L.dur), m = G.mood; if (u >= 1) { L.last.copy(home()); L.open = 0; return false; }
+  const a = ease(clamp(u / 0.24)), b = ease(clamp((u - 0.78) / 0.22)), s = clamp((u - 0.2) / 0.6), k = a * (1 - b);
+  const at = m.at.clone(); at.y += out.height(); const to = home().sub(left.tip); to.y += 0.05; const p = left.group.position;
+  lerpPose(PINCH, m.pose, k, pz); m.move(at, s, pz);
+  p.lerpVectors(b > 0 ? to : L.wrist, at, k); left.group.quaternion.copy(left.paperQ).slerp(m.q, k);
+  const el = paperElbow(b > 0 ? home() : L.last).lerp(m.elbow, k); left.setPose(pz); left.group.updateMatrixWorld(true); left.aimArm(el, UP); return true;
+}
+
 // ---------------------------------------------------------------- spilled coffee
 const _wob = new THREE.Quaternion(), _we = new THREE.Euler();
 const held01 = (u) => u > 0.2 && u < 0.84, up01 = (up) => 0.35 + 0.65 * up;
@@ -441,7 +476,7 @@ function loop(now) {
   if (raw < 1.5) { acc += raw; frames++; if (acc > 0.8 && frames > 2) { const f = acc / frames; frames = 0; acc = 0; slow = f > 0.0215 ? slow + (f > 0.045 ? 2 : 1) : 0; if (slow >= 2) { slow = 0; lighter(); } } }
 }
 
-Object.assign(G, { info: () => ({ ...renderer.info.render }), step: step1, draw, press, start, pause, spotX: () => (G.top ? G.top.mesh.localToWorld(V(G.top.form.spot.x, 0, G.top.form.spot.z)).x : null), camera });
+Object.assign(G, { info: () => ({ ...renderer.info.render }), step: step1, draw, press, start, pause, spotX: () => (G.top ? G.top.mesh.localToWorld(V(G.top.form.spot.x, 0, G.top.form.spot.z)).x : null) });
 G.manual = /[?&#]manual/.test(location.href);
 $('view').addEventListener('webglcontextlost', () => location.reload());
 bind(); boot().catch((e) => { console.error(e); $('loadmsg').textContent = 'This browser could not start the 3D view. Please try another browser or device.'; });
