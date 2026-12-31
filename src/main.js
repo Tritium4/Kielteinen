@@ -39,6 +39,8 @@ const GRIP = { index: [0, 56, 82, 48, 0], middle: [0, 60, 84, 48, 0], ring: [3, 
 const PINCH = { index: [0, 12, 14, 4, 3], middle: [0, 14, 15, 4, 0], ring: [0, 18, 18, 8, -2], pinky: [0, 22, 24, 12, -6], thumb: [[-22, 22, 0], [-12, 0, 0], [-8, 0, 0]] };
 const OPEN = { index: [0, 8, 14, 8, 4], middle: [0, 10, 16, 8, 0], ring: [0, 14, 18, 10, -2], pinky: [0, 16, 22, 12, -7], thumb: [[-4, 6, 0], [-4, 0, 0], [-4, 0, 0]] };
 
+const CUP = { index: [0, 30, 42, 24, 3], middle: [0, 30, 42, 24, 0], ring: [0, 30, 42, 24, -2], pinky: [0, 34, 46, 28, -5], thumb: [[0, -34, 0], [-6, 0, 0], [-14, 0, 0]] };
+
 const sound = new Sound();
 let renderer, scene, camera, room, desk, key, stampRig, right, left, stampShadow;
 let sheets = [], textures = [], forms = [], pile, out, outShadow, dust, mobile, quality = 1;
@@ -86,7 +88,7 @@ async function boot() {
   const o = { renderer, texSize: mobile ? 768 : 1024 };
   right = new Hand(gr, false, o); left = new Hand(gl, true, { ...o, watch: true }); scene.add(right.root, left.root);
   right.setPose(GRIP); right.rot = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.10, 0.50, -1.36));
-  left.group.rotation.set(-0.22, -0.16, 0.10); left.setPose(PINCH);
+  left.group.rotation.set(-0.22, -0.16, 0.10); left.setPose(PINCH); left.paperQ = left.group.quaternion.clone();
   left.group.updateMatrixWorld(true); left.tip = left.jointPos('index-finger-tip').add(left.jointPos('middle-finger-tip')).multiplyScalar(0.5);
   await step(90);
   stampRig = new THREE.Group(); stampRig.add(buildStamp(woodTextures(256, 256, [120, 70, 40], [190, 130, 84]).map)); scene.add(stampRig);
@@ -112,6 +114,7 @@ function resize() {
   const need = 2 * Math.atan(2.85 / dist / a) * 180 / Math.PI; const fov = clamp(Math.max(54, need), 54, 92); camera.fov = fov;
   const pitch = Math.max(27, 67 - fov / 2) * Math.PI / 180; lookAt = V(camBase.x, camBase.y - Math.sin(pitch) * 6, camBase.z - Math.cos(pitch) * 6);
   camera.position.copy(camBase); camera.lookAt(lookAt); camera.updateProjectionMatrix(); room.resize(w, h); G.bgAge = 9;
+  MOUTH.lerpVectors(V(-1.08, 2.95, 2.15), V(-1.62, 2.95, 1.75), clamp((a - 0.5) / 0.9)); // keep the sip in view on tall screens
 }
 
 // ---------------------------------------------------------------- game state
@@ -119,6 +122,7 @@ let deck = [];
 function nextForm() { if (!deck.length) { deck = forms.map((_, i) => i).sort(() => Math.random() - 0.5); if (deck.at(-1) === G.lastForm) deck.reverse(); } return (G.lastForm = deck.pop()); }
 
 function reset() {
+  desk.mugObj.position.copy(desk.mugHome); desk.mugObj.quaternion.copy(desk.mugQuat);
   Object.assign(G, {
     time: 0, t: G.t || 0, score: 0, streak: 0, bestStreak: 0, perfects: 0, extra: 0, denied: 0, granted: 0, perfect: 0, queue: 14302, shake: 0, bgAge: 9,
     clock: 0, blocked: false, buffered: false, ending: 0, fall: null, last: null, sign: 412,
@@ -219,7 +223,13 @@ function stepLeft(dt, playing) {
       s.bend(0, GX, 0); s.mesh.position.set(m.p1.x, m.p1.y, m.p1.z); s.mesh.rotation.y = m.r1; out.items.push(m.item); out.rebuild(); outShadow.material.opacity = 0.75 * clamp(out.items.length / 14); sound.settle();
       G.outTops.push(s); if (G.outTops.length > 1) { const o = G.outTops.shift(); o.busy = false; o.mesh.visible = false; }
       G.moving = null; L.phase = 'return'; L.t = 0; L.dur = clamp(T * 0.27, 0.27, 0.6); L.from = g.clone();
+      // time for coffee? Late in the day only while a new pile is on its way
+      const free = G.fall ? T : T - G.clock - 0.06;
+      if (playing && !G.ending && free >= SIP[0]) { L.phase = 'sip'; L.dur = Math.min(SIP[1], free); L.wrist = left.group.position.clone(); L.drank = false; L.down = false; return; }
     }
+  } else if (L.phase === 'sip') {
+    if (stepSip(L)) return;
+    L.phase = 'wait'; L.t = 0; g.copy(home());
   } else if (L.phase === 'return') {
     const t = clamp(L.t / L.dur), e = ease(t); const to = home(); g.copy(L.from).lerp(to, e); lift = 0.42 * Math.sin(Math.PI * t); g.z += 0.35 * Math.sin(Math.PI * t); open = Math.sin(Math.PI * Math.min(1, t * 1.15));
     if (t >= 1) { L.phase = 'wait'; L.t = 0; }
@@ -230,6 +240,34 @@ function stepLeft(dt, playing) {
   }
   (L.last ??= V(0, 0, 0)).copy(g); placeLeft(g, lift, open);
 }
+// The left hand's coffee break: reach, raise, sip, put down, back to the paper.
+const SIP = [1.0, 1.95]; // shortest and longest break, seconds
+const CUP_C = V(0, -0.74, -0.90), CUP_AT = V(0, 0.36, 0), MOUTH = V(-1.62, 2.95, 1.75);
+const CUP_Q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.34, -0.42, 1.28)), _tilt = new THREE.Quaternion(), XAXIS = V(1, 0, 0);
+const cupWrist = (at, q) => at.clone().add(CUP_AT.clone().applyQuaternion(_tilt)).sub(CUP_C.clone().applyQuaternion(q));
+function stepSip(L) {
+  const u = L.t / L.dur, m = desk.mugObj, H = desk.mugHome; const q = left.group.quaternion;
+  const up = sstep(0.24, 0.47, u) * (1 - sstep(0.62, 0.82, u)); // 0 on the desk, 1 at the mouth
+  const tip = sstep(0.40, 0.50, u) * (1 - sstep(0.60, 0.70, u));
+  _tilt.setFromAxisAngle(XAXIS, 0.62 * tip - 0.10 * Math.sin(Math.PI * up) * (1 - tip));
+  m.position.lerpVectors(H, MOUTH, up); m.position.y += 0.35 * Math.sin(Math.PI * up); m.quaternion.copy(_tilt).multiply(desk.mugQuat);
+  const held = _tilt.clone().multiply(CUP_Q), wrist = cupWrist(m.position, held); const elbow = V(-3.3, 2.0 + up * 0.4, 5.2);
+  if (!L.drank && u > 0.47) { L.drank = true; sound.sip(); }
+  if (!L.down && u > 0.81) { L.down = true; sound.clunk(); }
+  if (u < 0.24) { // reach round the mug with an open hand, then close it
+    const e = ease(u / 0.24); q.copy(left.paperQ).slerp(CUP_Q, e); left.group.position.lerpVectors(L.wrist, wrist, e); left.group.position.y += 0.55 * Math.sin(Math.PI * e); left.group.position.x -= 0.25 * Math.sin(Math.PI * e);
+    lerpPose(e < 0.6 ? PINCH : OPEN, e < 0.6 ? OPEN : CUP, e < 0.6 ? e / 0.6 : (e - 0.6) / 0.4, pz); elbow.lerpVectors(paperElbow(L.last), elbow.clone(), e);
+  } else if (u < 0.82) { q.copy(held); left.group.position.copy(wrist); lerpPose(CUP, CUP, 0, pz);
+  } else {
+    const e = ease(clamp((u - 0.82) / 0.18)); const to = home().sub(left.tip); to.y += 0.05;
+    q.copy(CUP_Q).slerp(left.paperQ, e); left.group.position.lerpVectors(wrist, to, e); left.group.position.y += 0.5 * Math.sin(Math.PI * e); left.group.position.x -= 0.2 * Math.sin(Math.PI * e);
+    lerpPose(e < 0.5 ? CUP : OPEN, e < 0.5 ? OPEN : PINCH, e < 0.5 ? e * 2 : e * 2 - 1, pz); elbow.lerp(paperElbow(home()), e);
+  }
+  if (u >= 1) { m.position.copy(H); m.quaternion.copy(desk.mugQuat); L.last.copy(home()); L.open = 0; return false; }
+  left.setPose(pz); left.group.updateMatrixWorld(true); left.aimArm(elbow, UP); return true;
+}
+const paperElbow = (g) => V(-2.7 + (g.x + 0.4) * 0.6, 0.75 + g.y * 0.4, 6.9);
+
 const home = () => (G.top && !G.fall ? gripOf(G.top) : V(PILE_X + GX - 0.35, 0.55, GZ + 0.55));
 
 function startCarry(T) {
@@ -296,8 +334,8 @@ function placeLeft(g, lift, open) {
   if (L.phase === 'wait' && !G.fall) { // impatient fingers
     ['index', 'middle', 'ring', 'pinky'].forEach((f, i) => { const k = Math.max(0, Math.sin(G.t * 7 - i * 0.75)) * (Math.sin(G.t * 0.9) > 0.2 ? 1 : 0); pz[f][1] -= k * 9; });
   }
-  left.setPose(pz); left.group.position.copy(g).sub(left.tip); left.group.position.y += 0.05 + lift; left.group.updateMatrixWorld(true);
-  left.aimArm(V(-2.7 + (g.x + 0.4) * 0.6, 0.75 + g.y * 0.4, 6.9), UP);
+  left.setPose(pz); left.group.quaternion.copy(left.paperQ); left.group.position.copy(g).sub(left.tip); left.group.position.y += 0.05 + lift; left.group.updateMatrixWorld(true);
+  left.aimArm(paperElbow(g), UP);
 }
 
 let nextKey = 1, nextRing = 14;
