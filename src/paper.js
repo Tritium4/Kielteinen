@@ -4,7 +4,7 @@ import { PW, PH } from './forms.js';
 
 export const STAMP_W = 1.16, STAMP_H = 0.471;
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
-const NX = 14, NZ = 22, IMP = 4;
+const NX = 14, NZ = 22, IMP = 8;
 export const THICK = 0.0135;
 
 export class Sheet {

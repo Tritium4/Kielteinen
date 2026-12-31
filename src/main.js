@@ -22,6 +22,11 @@ const PAD = new THREE.Vector3(2.12, 0.15, 0.62);
 const HOVER = 0.62;                   // stamp height above the paper while sweeping
 const HIT = { perfect: 0.085, good: 0.2, ok: 0.38 };
 
+// Perfect stamps in a row load a burst: after two the next press stamps twice, then three times...
+const BURST_MAX = 5, BURST_POINTS = 50, HOP = 0.115;
+const BURST_NAMES = ['', '', 'Double stamp', 'Triple stamp', 'Quadruple stamp', 'Quintuple stamp'];
+const BURST_AT = [[0.13, -0.36, -0.13], [-0.14, 0.36, 0.15], [0.12, -0.71, 0.10], [-0.06, 0.71, -0.12]]; // x, z, turn from the first stamp
+
 const $ = (id) => document.getElementById(id);
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const mix = (a, b, t) => a + (b - a) * t;
@@ -85,6 +90,7 @@ async function boot() {
   left.group.updateMatrixWorld(true); left.tip = left.jointPos('index-finger-tip').add(left.jointPos('middle-finger-tip')).multiplyScalar(0.5);
   await step(90);
   stampRig = new THREE.Group(); stampRig.add(buildStamp(woodTextures(256, 256, [120, 70, 40], [190, 130, 84]).map)); scene.add(stampRig);
+  stampRig.glow = []; stampRig.traverse((m) => { if (m.isMesh && !stampRig.glow.includes(m.material)) { m.material.emissive.setHex(0xffa626); m.material.emissiveIntensity = 0; stampRig.glow.push(m.material); } });
   const padObj = buildPad(); padObj.position.set(PAD.x, 0, PAD.z); scene.add(padObj); const pc = contact(2.1, 1.4, false, 0.7); pc.position.set(PAD.x, 0.004, PAD.z); scene.add(pc);
   stampShadow = contact(1.75, 1.0, false, 0.5); stampShadow.material.depthTest = true; stampShadow.renderOrder = 3; scene.add(stampShadow);
 
@@ -114,9 +120,9 @@ function nextForm() { if (!deck.length) { deck = forms.map((_, i) => i).sort(() 
 
 function reset() {
   Object.assign(G, {
-    time: 0, t: G.t || 0, score: 0, streak: 0, bestStreak: 0, denied: 0, granted: 0, perfect: 0, queue: 14302, shake: 0, bgAge: 9,
+    time: 0, t: G.t || 0, score: 0, streak: 0, bestStreak: 0, perfects: 0, extra: 0, denied: 0, granted: 0, perfect: 0, queue: 14302, shake: 0, bgAge: 9,
     clock: 0, blocked: false, buffered: false, ending: 0, fall: null, last: null, sign: 412,
-    R: { state: 'rest', t: 0, pos: PAD.clone(), vx: 0, dir: -1, tilt: 0 }, L: { phase: 'wait', t: 0, grip: V(0, 0, 0), open: 0 },
+    R: { state: 'rest', t: 0, pos: PAD.clone(), vx: 0, dir: -1, tilt: 0, yaw: 0, burst: 0, hops: 0 }, L: { phase: 'wait', t: 0, grip: V(0, 0, 0), open: 0 },
   });
   sheets.forEach((s) => { s.mesh.visible = false; s.busy = false; }); out.items = []; out.rebuild(); outShadow.material.opacity = 0; G.outTops = []; G.moving = null; pile.items = []; G.top = null;
   fillPile(); G.L.grip.copy(gripOf(G.top));
@@ -141,7 +147,7 @@ const speed = () => mix(SPEED[0], SPEED[1], prog());
 function press() {
   if (G.mode !== 'play' || G.ending) return;
   const R = G.R;
-  if (R.state === 'sweep') { R.state = 'down'; R.t = 0; R.y0 = R.pos.y; }
+  if (R.state === 'sweep') { R.state = 'down'; R.t = 0; R.y0 = R.pos.y; R.hops = R.burst = 0; }
   else if (R.state === 'rest' && !G.blocked) startSweep();
   else G.buffered = true;
 }
@@ -149,24 +155,29 @@ function startSweep() { const R = G.R; R.state = 'sweep'; R.t = 0; R.dir = -1; R
 
 function impact() {
   const R = G.R, s = G.top; G.shake = 1; sound.stamp();
-  const ang = (Math.random() - 0.5) * 0.09;
   if (!s) return;
-  const p = s.mesh.worldToLocal(V(R.pos.x, 0, R.pos.z)); s.print(p.x, p.z, ang + s.mesh.rotation.y, 0.93 + Math.random() * 0.12);
+  const ang = R.hops ? R.yaw : (Math.random() - 0.5) * 0.09;
+  const p = s.mesh.worldToLocal(V(R.pos.x, 0, R.pos.z)); s.print(p.x, p.z, ang - s.mesh.rotation.y, 0.93 + Math.random() * 0.12);
+  if (R.hops) { // an automatic extra stamp
+    const pts = BURST_POINTS * multiplier(); G.score += pts; G.extra++; sound.perfect(G.perfects + R.hops * 2); popup(`+${pts}`, 'extra', R.pos); hud(); return;
+  }
   const dx = Math.abs(p.x - s.form.spot.x), dz = Math.abs(p.z - s.form.spot.z); const e = Math.hypot(dx, dz * 0.6);
   if (s.valid) { popup('Already denied', 'dim', R.pos); return; }
   const q = e < HIT.perfect ? 'perfect' : e < HIT.good ? 'good' : e < HIT.ok ? 'ok' : null;
-  if (!q) { G.streak = 0; popup('Missed the box!', 'bad', R.pos); hud(); return; }
+  if (!q) { G.streak = 0; G.perfects = 0; popup('Missed the box!', 'bad', R.pos); hud(); return; }
+  R.burst = loaded() - 1; G.perfects = q === 'perfect' ? G.perfects + 1 : 0;
   s.valid = true; s.quality = q; G.streak++; G.bestStreak = Math.max(G.bestStreak, G.streak); if (q === 'perfect') G.perfect++;
   const mult = multiplier(); const pts = { perfect: 100, good: 60, ok: 30 }[q] * mult; G.score += pts; G.denied++; G.queue--;
   if (q === 'perfect') sound.perfect(G.streak);
   popup(`${{ perfect: 'Perfect', good: 'Denied', ok: 'Crooked, but valid' }[q]} +${pts}`, q, R.pos);
   G.last = { ...s.form, ok: true }; refreshScreen(); hud();
 }
+const loaded = () => (G.perfects >= 2 ? Math.min(BURST_MAX, G.perfects) : 1); // stamps in the next press
 const multiplier = () => 1 + Math.min(4, Math.floor(G.streak / 5));
 
 function leaves(s) { // the left hand took the form away
   if (s.valid) return;
-  G.granted++; G.queue--; G.streak = 0; G.score = Math.max(0, G.score - 50); sound.granted(); desk.setSign(0);
+  G.granted++; G.queue--; G.streak = 0; G.perfects = 0; G.score = Math.max(0, G.score - 50); sound.granted(); desk.setSign(0);
   popup('Permit granted by accident! −50', 'granted', s.mesh.position); G.last = { ...s.form, ok: false }; refreshScreen(); hud();
 }
 
@@ -215,7 +226,7 @@ function stepLeft(dt, playing) {
   } else {
     g.copy(home()); open = G.fall ? 0.8 : 0;
     g.copy(L.last || g).lerp(g, 1 - Math.exp(-14 * dt));
-    if (playing && !G.ending && !G.blocked && G.top && G.clock >= T && !['down', 'hold'].includes(G.R.state)) return startCarry(T);
+    if (playing && !G.ending && !G.blocked && G.top && G.clock >= T && !['down', 'hold', 'hop'].includes(G.R.state)) return startCarry(T);
   }
   (L.last ??= V(0, 0, 0)).copy(g); placeLeft(g, lift, open);
 }
@@ -252,19 +263,26 @@ function stepRight(dt) {
   } else if (R.state === 'down') {
     const t = clamp(R.t / 0.062); R.pos.y = mix(R.y0, topY, t * t); if (t >= 1) { R.state = 'hold'; R.t = 0; impact(); }
   } else if (R.state === 'hold') {
-    R.pos.y = topY; if (R.t > 0.075) { toRest(); if (G.buffered && !G.blocked) startSweep(); }
+    R.pos.y = topY;
+    if (R.burst > 0) { if (R.t > 0.03) { if (!R.hops) R.first = R.pos.clone(); const o = BURST_AT[R.hops++]; R.burst--; R.state = 'hop'; R.t = 0; R.from = R.pos.clone(); R.yaw0 = R.yaw; R.to = V(clamp(R.first.x + o[0], -0.75, 0.75), 0, clamp(R.first.z + o[1], -1.12, 1.1)); R.yaw1 = o[2]; } }
+    else if (R.t > 0.075) { toRest(); if (G.buffered && !G.blocked) startSweep(); }
+  } else if (R.state === 'hop') {
+    const t = clamp(R.t / HOP), e = ease(t); R.pos.x = mix(R.from.x, R.to.x, e); R.pos.z = mix(R.from.z, R.to.z, e); R.yaw = mix(R.yaw0, R.yaw1, e);
+    R.pos.y = topY + 0.34 * Math.sin(Math.PI * Math.pow(t, 0.75)); if (t >= 1) { R.pos.y = topY; R.state = 'hold'; R.t = 0; impact(); }
   } else if (R.state === 'return') {
     const t = clamp(R.t / R.dur), e = ease(t); R.pos.x = mix(R.from.x, PAD.x, e); R.pos.z = mix(R.from.z, PAD.z, e); R.pos.y = mix(R.from.y, PAD.y, e * e) + 0.55 * Math.sin(Math.PI * Math.pow(t, 0.8));
     if (G.buffered && !G.blocked && t > 0.35) startSweep(); else if (t >= 1) { R.state = 'rest'; R.t = 0; R.pos.copy(PAD); sound.pad(); }
   } else if (G.buffered && !G.blocked && G.mode === 'play' && !G.ending) startSweep();
-  const vx = dt ? (R.pos.x - x0) / dt : 0; R.tilt += (clamp(-vx * 0.028, -0.13, 0.13) * (R.state === 'down' || R.state === 'hold' ? 0 : 1) - R.tilt) * (1 - Math.exp(-dt * 18));
+  if (!['hop', 'hold'].includes(R.state)) R.yaw *= Math.exp(-dt * 16);
+  const vx = dt ? (R.pos.x - x0) / dt : 0; R.tilt += (clamp(-vx * 0.028, -0.13, 0.13) * (['down', 'hold', 'hop'].includes(R.state) ? 0 : 1) - R.tilt) * (1 - Math.exp(-dt * 18));
   placeRight();
 }
 
 const HC = V(0.06, -0.335, -0.86), HP = V(0, 1.12, 0), _q = new THREE.Quaternion(), _v = V(0, 0, 0), UP = V(0, 1, 0);
 function placeRight() {
   const R = G.R; const idle = R.state === 'rest' ? 1 : 0; const br = Math.sin(G.t * 1.7) * 0.004 * idle;
-  stampRig.position.copy(R.pos); stampRig.position.y += br; stampRig.rotation.set((R.state === 'sweep' ? 0.05 : 0), 0, R.tilt); stampRig.updateMatrixWorld();
+  stampRig.position.copy(R.pos); stampRig.position.y += br; stampRig.rotation.set((R.state === 'sweep' ? 0.05 : 0), R.yaw, R.tilt); stampRig.updateMatrixWorld();
+  const n = G.mode === 'play' ? loaded() : 1; const gl = n > 1 ? (0.03 + n * 0.018) * (0.75 + 0.25 * Math.sin(G.t * (4 + n * 2))) : 0; for (const m of stampRig.glow) m.emissiveIntensity += (gl - m.emissiveIntensity) * 0.12;
   right.group.quaternion.copy(_q.setFromEuler(stampRig.rotation)).multiply(right.rot);
   stampRig.localToWorld(_v.copy(HP)); right.group.position.copy(_v).sub(_v.copy(HC).applyQuaternion(right.group.quaternion)); right.group.updateMatrixWorld(true);
   const k = R.pos.x - PAD.x; right.aimArm(V(6.1 + k * 0.62, 0.9 + R.pos.y * 0.35, 4.9 + (R.pos.z - PAD.z) * 0.6), UP);
@@ -302,6 +320,7 @@ function popup(text, cls, p) {
 }
 function hud(snap) {
   $('score').textContent = G.score.toLocaleString('en-US'); $('mult').textContent = `×${multiplier()}`; $('mult').classList.toggle('hot', multiplier() > 1);
+  const n = loaded(); $('burst').textContent = BURST_NAMES[n] || ''; if (n !== G.loadedN) { G.loadedN = n; $('burst').classList.remove('new'); void $('burst').offsetWidth; $('burst').classList.toggle('new', n > 1); }
   $('nd').textContent = G.denied; $('ng').textContent = G.granted; if (snap) $('clock').textContent = G.clockText = '08:00';
 }
 function refreshScreen() { desk.drawScreen({ denied: G.denied, granted: G.granted, queue: G.queue, last: G.last }); }
@@ -316,7 +335,7 @@ function finish() {
       : rate >= 0.72 ? ['Refusal Officer', 'Solid work. A few people did manage to stay in the country.']
         : rate >= 0.4 ? ['Trainee', 'You hesitate. We noticed. Please see the poster about hesitating.']
           : ['Suspiciously humane', `${G.granted} people can stay, thanks to you. Please hand in your stamp.`];
-  $('grade').textContent = g[0]; $('quote').textContent = `“${g[1]}”`; $('rs').textContent = G.score.toLocaleString('en-US'); $('rd').textContent = G.denied; $('rp').textContent = G.perfect; $('rg').textContent = G.granted; $('rk').textContent = G.bestStreak;
+  $('grade').textContent = g[0]; $('quote').textContent = `“${g[1]}”`; $('rs').textContent = G.score.toLocaleString('en-US'); $('rd').textContent = G.denied; $('rp').textContent = G.perfect; $('rg').textContent = G.granted; $('rk').textContent = G.bestStreak; $('rx').textContent = G.extra;
   $('rec').textContent = rec ? 'New best shift' : !old ? '' : `Best shift: ${Math.max(old, G.score).toLocaleString('en-US')}`; best(); $('again').disabled = true; setTimeout(() => { $('again').disabled = false; }, 700);
 }
 function pause(on) { if (on && G.mode === 'play') { G.mode = 'pause'; document.body.dataset.mode = 'pause'; } else if (!on && G.mode === 'pause') { G.mode = 'play'; document.body.dataset.mode = 'play'; sound.unlock(); prev = 0; } }

@@ -4,6 +4,7 @@ A first-person stamping game. You sit at an office desk, your left hand keeps mo
 
 - **First press**: the stamp swings over the form. **Second press**: it comes down.
 - Hit the marked decision box. The closer to the middle, the more points. Five in a row raises the multiplier.
+- Two perfect stamps in a row load a double stamp: the next press stamps twice on its own, for extra points. Each further perfect adds one more, up to five. Anything less than perfect resets it.
 - A form that leaves without a valid stamp is granted by accident and costs 50 points.
 - A shift runs from 08:00 to 16:00 (two minutes) and keeps getting faster. When the pile runs out, a new one drops from above.
 - Controls: touch, mouse, or Space/Enter. Esc or P pauses.

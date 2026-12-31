@@ -37,7 +37,10 @@ body[data-mode=title] #tools{bottom:auto;top:max(10px,env(safe-area-inset-top))}
 #pops{position:fixed;inset:0;pointer-events:none;overflow:hidden}
 .pop{position:absolute;white-space:nowrap;font:800 34px/1 var(--cond);transform:translate(-50%,-50%);animation:pop .95s cubic-bezier(.2,.9,.3,1) forwards;
   text-shadow:0 2px 4px rgba(0,0,0,.75),0 0 20px rgba(0,0,0,.5)}
-.pop.perfect{color:#ffd45f;font-size:44px}.pop.good{color:#fff}.pop.ok{color:#e4d8c8;font-size:28px}.pop.dim{color:#cfc6b8;font-size:25px}.pop.bad{color:#ffa89d;font-size:29px}.pop.granted{color:#9ff0b6;font-size:30px}
+.pop.perfect{color:#ffd45f;font-size:44px}#burst{position:fixed;left:max(18px,env(safe-area-inset-left));bottom:max(22px,env(safe-area-inset-bottom));transform:rotate(-2deg);pointer-events:none;display:none;font:800 30px/1 var(--cond);color:#3a1a00;background:#ffcf5e;padding:8px 16px 10px;box-shadow:0 6px 22px rgba(0,0,0,.45);white-space:nowrap}
+body[data-mode=play] #burst:not(:empty){display:block}#burst.new{animation:load .35s cubic-bezier(.2,.9,.3,1.3)}
+@keyframes load{from{transform:rotate(-2deg) scale(1.7);opacity:0}}
+.pop.extra{color:#ffcf5e;font-size:32px}.pop.good{color:#fff}.pop.ok{color:#e4d8c8;font-size:28px}.pop.dim{color:#cfc6b8;font-size:25px}.pop.bad{color:#ffa89d;font-size:29px}.pop.granted{color:#9ff0b6;font-size:30px}
 @keyframes pop{0%{opacity:0;transform:translate(-50%,-10%) scale(.7)}14%{opacity:1;transform:translate(-50%,-60%) scale(1.08)}25%{transform:translate(-50%,-65%) scale(1)}70%{opacity:1}100%{opacity:0;transform:translate(-50%,-150%)}}
 .screen{position:fixed;inset:0;display:none;place-items:center;padding:max(18px,env(safe-area-inset-top)) 18px max(18px,env(safe-area-inset-bottom));overflow:auto}
 body[data-mode=load] #load,body[data-mode=title] #title,body[data-mode=pause] #pausew,body[data-mode=over] #over{display:grid}
@@ -62,7 +65,7 @@ h1 span{display:block;width:max-content;margin:.2em auto 0;font:800 clamp(37px,8
 @keyframes hit{from{opacity:0;transform:rotate(-3deg) scale(2.6)}}
 #quote{margin:14px 0 4px;font:600 25px/1.15 Caveat,cursive;color:#1c3f86}
 .sheet .row{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:16px}.sheet .row span{color:var(--grey);font-size:15px}
-@media (max-width:560px){#hud b,#clock{font-size:34px}.lead{gap:16px}.tally{flex-direction:column;gap:0;font-size:19px;line-height:1.25;text-align:right}.pop{font-size:28px}.pop.perfect{font-size:36px}.pop.granted{font-size:23px}.sheet{padding:22px 22px 24px}}
+@media (max-width:560px){#hud b,#clock{font-size:34px}.lead{gap:16px}.tally{flex-direction:column;gap:0;font-size:19px;line-height:1.25;text-align:right}.pop{font-size:28px}#burst{font-size:25px}.pop.perfect{font-size:36px}.pop.granted{font-size:23px}.sheet{padding:22px 22px 24px}}
 @media (max-height:480px){.sheet{padding:14px 24px;width:min(640px,100%)}.sheet dl{grid-template-columns:1fr 1fr;column-gap:26px;font-size:15px}.sheet .big{grid-column:1/-1}.sheet h2{font-size:25px}.sheet .sub{margin-bottom:6px;padding-bottom:6px}.sheet dl div{padding:2px 0}#grade{margin-top:10px;font-size:26px}#quote{margin-top:8px;font-size:21px}.sheet .row{margin-top:6px}.go{font-size:25px;padding:11px 28px 13px}h1{margin:0}.foot{gap:7px}}
 @media (prefers-reduced-motion:reduce){.sheet,#grade{animation:none}}
 </style>
@@ -71,15 +74,16 @@ h1 span{display:block;width:max-content;margin:.2em auto 0;font:800 clamp(37px,8
 <canvas id="view" aria-label="A desk with a stack of permit applications, seen from the chair of the official"></canvas>
 <div id="lens"></div>
 <div id="hud"><div class="lead"><div id="clock">08:00</div><div><b id="score">0</b><span id="mult">×1</span></div></div><div class="tally"><span>Denied <i id="nd" style="font-style:normal">0</i></span><span>Granted <i id="ng" style="font-style:normal">0</i></span></div></div>
+<div id="burst"></div>
 <div id="pops" aria-live="polite"></div>
 <div id="load" class="screen"><div class="track"><div id="bar"></div></div><p id="loadmsg">Opening the office…</p></div>
 <div id="title" class="screen">
   <h1>Migri<span>Kielteinen päätös</span></h1>
-  <div class="foot"><p>Press once to swing the stamp over the form. Press again to bring it down on the marked box. Forms you miss are approved.</p><button id="start" class="go">Start the shift</button><p id="best"></p><p class="fine">Satire. Not affiliated with the Finnish Immigration Service. All applicants are fictional.</p></div>
+  <div class="foot"><p>Press once to swing the stamp over the form. Press again to bring it down on the marked box. Two perfect stamps in a row load a double stamp, a third makes it triple, and so on. Forms you miss are approved.</p><button id="start" class="go">Start the shift</button><p id="best"></p><p class="fine">Satire. Not affiliated with the Finnish Immigration Service. All applicants are fictional.</p></div>
 </div>
 <div id="pausew" class="screen"><button id="paused" class="go">Back to work</button></div>
 <div id="over" class="screen"><div class="sheet"><h2>Performance review</h2><p class="sub">Shift 08:00–16:00, Permits and Refusals Unit</p>
-  <dl><div class="big"><dt>Score</dt><dd id="rs"></dd></div><div><dt>Applications denied</dt><dd id="rd"></dd></div><div><dt>Perfect stamps</dt><dd id="rp"></dd></div><div><dt>Granted by accident</dt><dd id="rg"></dd></div><div><dt>Longest streak</dt><dd id="rk"></dd></div></dl>
+  <dl><div class="big"><dt>Score</dt><dd id="rs"></dd></div><div><dt>Applications denied</dt><dd id="rd"></dd></div><div><dt>Perfect stamps</dt><dd id="rp"></dd></div><div><dt>Extra stamps</dt><dd id="rx"></dd></div><div><dt>Granted by accident</dt><dd id="rg"></dd></div><div><dt>Longest streak</dt><dd id="rk"></dd></div></dl>
   <div id="grade"></div><p id="quote"></p><div class="row"><span id="rec"></span><button id="again" class="go">Next shift</button></div></div></div>
 <div id="tools"><button id="pauseb" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg></button><button id="soundb"><svg viewBox="0 0 24 24"><path d="M4 10v4h3l5 4V6L7 10z"/><path class="waves" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/><path class="mute" d="M16 10l5 5M21 10l-5 5"/></svg></button></div>
 <script>/*GAME*/</script>
