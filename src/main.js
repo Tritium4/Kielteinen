@@ -10,6 +10,7 @@ import { Sheet, Stack } from './paper.js';
 import { Desk, Room, contact } from './office.js';
 import { buildStamp, buildPad } from './stamp.js';
 import { Hand, lerpPose } from './hands.js';
+import { Streaker, Elephant } from './visitors.js';
 import { Sound } from './audio.js';
 
 // ---------------------------------------------------------------- tuning
@@ -44,6 +45,7 @@ const CUP = { index: [0, 30, 42, 24, 3], middle: [0, 30, 42, 24, 0], ring: [0, 3
 const sound = new Sound();
 let renderer, scene, camera, room, desk, key, stampRig, right, left, stampShadow;
 let sheets = [], textures = [], forms = [], pile, out, outShadow, dust, mobile, quality = 1;
+const visitors = [];
 const drops = [], stains = []; let dropMesh, stainN = 0;
 const G = window.__migri = { mode: 'load' };
 
@@ -102,6 +104,7 @@ async function boot() {
   dust = Array.from({ length: 34 }, () => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: dt, transparent: true, depthWrite: false, opacity: 0, color: 0xd8cfc0 })); s.visible = false; scene.add(s); return s; });
 
   makeSpills();
+  for (const [K, at, dur, dir] of [[Streaker, 0.60, 7, 1], [Elephant, 0.75, 9, -1]]) { const v = new K(); scene.add(v.group); visitors.push({ v, at, dur, dir }); }
   addEventListener('resize', resize); resize(); reset(); step1(0);
   renderer.compile(scene, camera); await step(100);
   G.mode = 'title'; document.body.dataset.mode = 'title'; best();
@@ -126,9 +129,10 @@ function nextForm() { if (!deck.length) { deck = forms.map((_, i) => i).sort(() 
 function reset() {
   desk.mugObj.position.copy(desk.mugHome); desk.mugObj.quaternion.copy(desk.mugQuat);
   desk.monitorHead.rotation.set(0, 0, 0); desk.screenMat.color.setScalar(0.95); desk.monitorLight.intensity = 1.6; if (shardMesh) shardMesh.visible = false; right.setPose(GRIP);
+  visitors.forEach((q) => { q.v.group.visible = false; });
   drops.forEach((d) => { d.live = false; }); stains.forEach((s) => { s.visible = false; });
   Object.assign(G, {
-    sinceMood: 1, slosh: 0, sloshT: 0, time: 0, t: G.t || 0, score: 0, streak: 0, bestStreak: 0, perfects: 0, extra: 0, denied: 0, granted: 0, perfect: 0, queue: 14302, shake: 0, bgAge: 9,
+    visit: null, visited: 0, sinceMood: 1, slosh: 0, sloshT: 0, time: 0, t: G.t || 0, score: 0, streak: 0, bestStreak: 0, perfects: 0, extra: 0, denied: 0, granted: 0, perfect: 0, queue: 14302, shake: 0, bgAge: 9,
     clock: 0, blocked: false, buffered: false, ending: 0, fall: null, last: null, sign: 412,
     R: { state: 'rest', t: 0, pos: PAD.clone(), vx: 0, dir: -1, tilt: 0, yaw: 0, burst: 0, hops: 0 }, L: { phase: 'wait', t: 0, grip: V(0, 0, 0), open: 0 },
   });
@@ -194,7 +198,7 @@ function step1(dt) {
   G.t += dt; const playing = G.mode === 'play';
   if (playing && !G.ending) { G.time += dt; if (G.time >= SHIFT) { G.time = SHIFT; G.ending = 0.001; sound.bell(); G.buffered = false; G.perfects = 0; hud(); G.R.state === 'sweep' && toRest(); } }
   if (G.ending && playing) { G.ending += dt; if (G.ending > 0.45 && G.R.state === 'rest') startThrow(); if (G.R.hit > 1.7 || G.ending > 9) finish(); }
-  stepLeft(dt, playing); stepRight(dt); stepFall(dt); stepSpill(dt);
+  stepLeft(dt, playing); stepRight(dt); stepFall(dt); stepSpill(dt); stepVisitors(dt, playing);
   for (const s of sheets) if (s.busy) s.dry(dt);
   desk.update(G.t, dt); ambience(dt);
   for (const d of dust) if (d.visible) { const u = d.userData; u.t += dt; const k = u.t / u.life; if (k > 1) { d.visible = false; continue; } d.position.addScaledVector(u.v, dt); u.v.multiplyScalar(Math.exp(-3.2 * dt)); d.scale.setScalar(u.s * (0.5 + k * 1.8)); d.material.opacity = 0.2 * (1 - k) * (1 - k); }
@@ -306,6 +310,19 @@ function stepMood(L) {
   lerpPose(PINCH, m.pose, k, pz); m.move(at, s, pz);
   p.lerpVectors(b > 0 ? to : L.wrist, at, k); left.group.quaternion.copy(left.paperQ).slerp(m.q, k);
   const el = paperElbow(b > 0 ? home() : L.last).lerp(m.elbow, k); left.setPose(pz); left.group.updateMatrixWorld(true); left.aimArm(el, UP); return true;
+}
+
+// ---------------------------------------------------------------- passers-by behind the monitor
+const WALK_Z = -11.5, FLOOR = -7.4;
+function stepVisitors(dt, playing) {
+  if (playing && !G.ending && !G.visit && G.visited < visitors.length && prog() >= visitors[G.visited].at) { G.visit = { ...visitors[G.visited++], t: 0, called: false }; G.visit.v.group.visible = true; if (G.visited === 1) sound.whistle(); }
+  const w = G.visit; if (!w) return; w.t += dt; const u = w.t / w.dur, g = w.v.group; if (u >= 1) { g.visible = false; G.visit = null; return; }
+  // small enough to fit the picture on wide screens, larger on tall ones
+  const big = G.visited === 2, tall = clamp((1.4 - camera.aspect) / 0.9), k = big ? mix(0.56, 0.84, tall) : mix(0.40, 0.80, tall);
+  const half = Math.tan(camera.fov * Math.PI / 360) * camera.aspect * 15.3 + (big ? 11 : 4) * k; g.scale.setScalar(k); g.position.set(w.dir * mix(-half, half, u), big ? FLOOR : mix(-6.35, FLOOR, tall), WALK_Z);
+  const act = sstep(mix(0.60, 0.36, big ? 0 : tall), mix(0.66, 0.43, big ? 0 : tall), u) * (1 - sstep(0.90, 0.96, u)); // once past the monitor
+  if (big && !w.called && u > 0.62) { w.called = true; sound.trumpet(); }
+  w.v.update(dt, act, big ? () => { sound.stomp(); G.shake = Math.max(G.shake, 0.22); G.slosh = Math.max(G.slosh, 0.35); } : () => sound.slap());
 }
 
 // ---------------------------------------------------------------- spilled coffee

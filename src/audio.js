@@ -61,6 +61,14 @@ export class Sound {
 
   ring() { for (let k = 0; k < 2; k++) for (let i = 0; i < 9; i++) this.tone({ t: k * 0.75 + i * 0.055, f0: i % 2 ? 1180 : 940, dur: 0.055, gain: 0.018, type: 'triangle' }); }
 
+  slap() { this.noise({ type: 'bandpass', f0: 1500, f1: 700, q: 1.2, dur: 0.05, gain: 0.07 }); }
+
+  whistle() { [[0, 1175], [0.17, 1319], [0.34, 1480], [0.60, 1175], [0.86, 1480], [1.03, 1760]].forEach(([t, f]) => this.tone({ t, f0: f * 0.985, f1: f, dur: 0.17, gain: 0.05, attack: 0.03 })); }
+
+  stomp() { this.tone({ f0: 62, f1: 30, dur: 0.24, gain: 0.5 }); this.noise({ f0: 240, f1: 70, dur: 0.14, gain: 0.22 }); }
+
+  trumpet() { for (const [d, g] of [[1, 0.07], [1.012, 0.05], [1.5, 0.04], [2.02, 0.03]]) { this.tone({ f0: 330 * d, f1: 610 * d, dur: 0.32, gain: g, type: 'sawtooth', attack: 0.06 }); this.tone({ t: 0.25, f0: 640 * d, f1: 470 * d, dur: 0.75, gain: g, type: 'sawtooth', attack: 0.04 }); } }
+
   crash() {
     this.tone({ f0: 130, f1: 34, dur: 0.35, gain: 1 }); this.noise({ f0: 3800, f1: 300, dur: 0.16, gain: 0.9 }); this.noise({ type: 'highpass', f0: 3200, f1: 5200, dur: 0.5, gain: 0.35 });
     for (let i = 0; i < 16; i++) { const t = 0.03 + Math.random() * 0.75; this.tone({ t, f0: 2300 + Math.random() * 4200, f1: 2100, dur: 0.05 + Math.random() * 0.09, gain: 0.05 * (1 - t), type: 'triangle' }); }
