@@ -238,7 +238,7 @@ function stepLeft(dt, playing) {
       G.moving = null; L.phase = 'return'; L.t = 0; L.dur = clamp(T * 0.27, 0.27, 0.6); L.from = g.clone();
       // time for coffee? Late in the day only while a new pile is on its way
       const free = G.fall ? T : T - G.clock - 0.06;
-      if (playing && !G.ending && free >= SIP[0]) { L.phase = 'sip'; L.dur = Math.min(SIP[1], free); L.wrist = left.group.position.clone(); L.drank = false; L.down = false; return; }
+      if (playing && !G.ending && free >= SIP[0] && coffeeTime(Math.min(SIP[1], free))) { L.phase = 'sip'; L.dur = Math.min(SIP[1], free); L.wrist = left.group.position.clone(); L.drank = false; L.down = false; return; }
       if (playing && !G.ending && !G.fall && free > 0.45 && ++G.sinceMood >= 2 && (G.sinceMood > 2 || Math.random() < 0.6)) { startMood(L, Math.min(free, 1)); return; }
     }
   } else if (L.phase === 'mood') {
@@ -262,6 +262,8 @@ const SIP = [1.0, 1.95]; // shortest and longest break, seconds
 const CUP_C = V(0, -0.74, -0.90), CUP_AT = V(0, 0.36, 0), MOUTH = V(-1.62, 2.95, 1.75);
 const CUP_Q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.34, -0.42, 1.28)), _tilt = new THREE.Quaternion(), XAXIS = V(1, 0, 0);
 const cupWrist = (at, q) => at.clone().add(CUP_AT.clone().applyQuaternion(_tilt)).sub(CUP_C.clone().applyQuaternion(q));
+// no more coffee once the eyelids get heavy: the last sip ends before the elephant is gone
+const coffeeTime = (dur) => G.visited < visitors.length || (G.visit && G.visit.dur - G.visit.t > dur + 0.1);
 function stepSip(L) {
   const u = L.t / L.dur, m = desk.mugObj, H = desk.mugHome; const q = left.group.quaternion;
   const up = sstep(0.24, 0.47, u) * (1 - sstep(0.62, 0.82, u)); // 0 on the desk, 1 at the mouth
