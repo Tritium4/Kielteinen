@@ -18,6 +18,9 @@ html,body{height:100%;margin:0;overflow:hidden;background:#1c1712;color:#fff;fon
 #lens{position:fixed;inset:0;pointer-events:none;background:radial-gradient(120% 95% at 50% 55%,transparent 55%,rgba(12,7,3,.55) 100%)}
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;touch-action:manipulation}
 button:focus-visible{outline:3px solid #ffd37a;outline-offset:3px}
+#lids{position:fixed;inset:0;overflow:hidden;pointer-events:none;visibility:hidden}
+#lids i{position:absolute;left:-10%;width:120%;height:170%;bottom:100%;will-change:transform;background:radial-gradient(122% 46% at 50% 100%,transparent 42%,rgba(9,5,4,.30) 58%,rgba(9,5,4,.72) 78%,rgba(7,4,3,.93) 100%)}
+#lids i+i{bottom:auto;top:100%;transform-origin:50% 0;background:radial-gradient(122% 46% at 50% 0,transparent 42%,rgba(9,5,4,.30) 58%,rgba(9,5,4,.72) 78%,rgba(7,4,3,.93) 100%)}
 #hud{position:fixed;left:0;right:0;top:0;display:none;grid-template-columns:1fr auto;align-items:start;gap:12px;pointer-events:none;
   padding:max(12px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) 0 max(18px,env(safe-area-inset-left));
   font-family:var(--cond);font-weight:600;text-shadow:0 1px 3px rgba(0,0,0,.75),0 0 16px rgba(0,0,0,.45);font-variant-numeric:tabular-nums}
@@ -73,6 +76,7 @@ h1 span{display:block;width:max-content;margin:.2em auto 0;font:800 clamp(37px,8
 <body data-mode="load">
 <canvas id="view" aria-label="A desk with a stack of permit applications, seen from the chair of the official"></canvas>
 <div id="lens"></div>
+<div id="lids"><i></i><i></i></div>
 <div id="hud"><div class="lead"><div id="clock">08:00</div><div><b id="score">0</b><span id="mult">×1</span></div></div><div class="tally"><span>Denied <i id="nd" style="font-style:normal">0</i></span><span>Granted <i id="ng" style="font-style:normal">0</i></span></div></div>
 <div id="burst"></div>
 <div id="pops" aria-live="polite"></div>

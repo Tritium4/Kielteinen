@@ -8,6 +8,7 @@ A first-person stamping game. You sit at an office desk, your left hand keeps mo
 - A form that leaves without a valid stamp is granted by accident and costs 50 points.
 - Between forms the left hand takes a sip of coffee. When the pace gets too fast, it only has time while a new pile is dropping. At that speed it makes rude gestures at the pile instead. Stamping while the mug is in the air makes it wobble and spill.
 - In the afternoon a censored naked colleague and a pink elephant walk past behind the monitor.
+- After the elephant comes the slump: the pace drops, the head leans on the right hand and the eyelids sink.
 - At 16:00 the stamp goes through the computer screen.
 - A shift runs from 08:00 to 16:00 (two minutes) and keeps getting faster. When the pile runs out, a new one drops from above.
 - Controls: touch, mouse, or Space/Enter. Esc or P pauses.

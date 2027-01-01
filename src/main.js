@@ -16,6 +16,7 @@ import { Sound } from './audio.js';
 // ---------------------------------------------------------------- tuning
 const SHIFT = 120;                    // seconds of play for 08:00 - 16:00
 const PERIOD = [2.75, 1.0];          // seconds per form, start and end of shift
+const TIRED = 20, TIRED_PERIOD = 3.8, TIRED_SPEED = 2.0; // the slump after the elephant: seconds to the bottom, and the pace there
 const SPEED = [2.0, 4.2];             // stamp sweep speed
 const PILE = 15;                      // forms in a pile
 const PILE_X = 0, OUT_X = -2.36;
@@ -132,9 +133,9 @@ function reset() {
   visitors.forEach((q) => { q.v.group.visible = false; });
   drops.forEach((d) => { d.live = false; }); stains.forEach((s) => { s.visible = false; });
   Object.assign(G, {
-    visit: null, visited: 0, sinceMood: 1, slosh: 0, sloshT: 0, time: 0, t: G.t || 0, score: 0, streak: 0, bestStreak: 0, perfects: 0, extra: 0, denied: 0, granted: 0, perfect: 0, queue: 14302, shake: 0, bgAge: 9,
+    tiredT: 0, drowsy: 0, lid: 0, nod: 0, visit: null, visited: 0, sinceMood: 1, slosh: 0, sloshT: 0, time: 0, t: G.t || 0, score: 0, streak: 0, bestStreak: 0, perfects: 0, extra: 0, denied: 0, granted: 0, perfect: 0, queue: 14302, shake: 0, bgAge: 9,
     clock: 0, blocked: false, buffered: false, ending: 0, fall: null, last: null, sign: 412,
-    R: { state: 'rest', t: 0, pos: PAD.clone(), vx: 0, dir: -1, tilt: 0, yaw: 0, burst: 0, hops: 0 }, L: { phase: 'wait', t: 0, grip: V(0, 0, 0), open: 0 },
+    R: { state: 'rest', t: 0, pos: PAD.clone(), lean: 0, vx: 0, dir: -1, tilt: 0, yaw: 0, burst: 0, hops: 0 }, L: { phase: 'wait', t: 0, grip: V(0, 0, 0), open: 0 },
   });
   sheets.forEach((s) => { s.mesh.visible = false; s.busy = false; }); out.items = []; out.rebuild(); outShadow.material.opacity = 0; G.outTops = []; G.moving = null; pile.items = []; G.top = null;
   fillPile(); G.L.grip.copy(gripOf(G.top));
@@ -153,8 +154,10 @@ const GX = -0.42, GZ = PH / 2 - 0.13;
 function gripOf(s, v = V(0, 0, 0)) { if (!s) return v.set(PILE_X + GX, 0.05, GZ); return s.mesh.localToWorld(v.set(GX, 0, GZ)); }
 
 const prog = () => clamp(G.time / SHIFT);
-const period = () => PERIOD[0] * Math.pow(PERIOD[1] / PERIOD[0], prog());
-const speed = () => mix(SPEED[0], SPEED[1], prog());
+// after the elephant the official gets sleepy and the pace sinks again
+const sleepy = () => clamp(G.tiredT / TIRED);
+const period = () => mix(PERIOD[0] * Math.pow(PERIOD[1] / PERIOD[0], prog()), TIRED_PERIOD, Math.pow(sleepy(), 0.6));
+const speed = () => mix(mix(SPEED[0], SPEED[1], prog()), TIRED_SPEED, Math.pow(sleepy(), 0.6));
 
 function press() {
   if (G.mode !== 'play' || G.ending) return;
@@ -163,7 +166,7 @@ function press() {
   else if (R.state === 'rest' && !G.blocked) startSweep();
   else G.buffered = true;
 }
-function startSweep() { const R = G.R; R.state = 'sweep'; R.t = 0; R.dir = -1; R.vx = 0; R.from = R.pos.clone(); G.buffered = false; sound.whoosh(); }
+function startSweep() { const R = G.R; if (R.lean > 0.04 && R.state === 'rest') { R.state = 'grab'; return; } R.state = 'sweep'; R.t = 0; R.dir = -1; R.vx = 0; R.from = R.pos.clone(); G.buffered = false; sound.whoosh(); }
 
 function impact() {
   const R = G.R, s = G.top; G.shake = 1; sound.stamp(); joltMug(R.hops ? 0.55 : 1);
@@ -197,8 +200,8 @@ function leaves(s) { // the left hand took the form away
 function step1(dt) {
   G.t += dt; const playing = G.mode === 'play';
   if (playing && !G.ending) { G.time += dt; if (G.time >= SHIFT) { G.time = SHIFT; G.ending = 0.001; sound.bell(); G.buffered = false; G.perfects = 0; hud(); G.R.state === 'sweep' && toRest(); } }
-  if (G.ending && playing) { G.ending += dt; if (G.ending > 0.45 && G.R.state === 'rest') startThrow(); if (G.R.hit > 1.7 || G.ending > 9) finish(); }
-  stepLeft(dt, playing); stepRight(dt); stepFall(dt); stepSpill(dt); stepVisitors(dt, playing);
+  if (G.ending && playing) { G.ending += dt; if (G.ending > 0.45 && G.R.state === 'rest' && G.R.lean < 0.03) startThrow(); if (G.R.hit > 1.7 || G.ending > 9) finish(); }
+  stepLeft(dt, playing); stepRight(dt); stepFall(dt); stepSpill(dt); stepVisitors(dt, playing); stepTired(dt, playing);
   for (const s of sheets) if (s.busy) s.dry(dt);
   desk.update(G.t, dt); ambience(dt);
   for (const d of dust) if (d.visible) { const u = d.userData; u.t += dt; const k = u.t / u.life; if (k > 1) { d.visible = false; continue; } d.position.addScaledVector(u.v, dt); u.v.multiplyScalar(Math.exp(-3.2 * dt)); d.scale.setScalar(u.s * (0.5 + k * 1.8)); d.material.opacity = 0.2 * (1 - k) * (1 - k); }
@@ -210,6 +213,8 @@ function step1(dt) {
   camera.position.set(camBase.x + (G.R.pos.x - 1) * 0.035, camBase.y + b - G.shake * 0.035, camBase.z);
   camera.lookAt(lookAt.x + (G.R.pos.x - 1) * 0.02, lookAt.y + b * 0.5 + G.shake * 0.05 * Math.sin(G.t * 70), lookAt.z);
   camera.rotation.z += G.shake * 0.004 * Math.sin(G.t * 55);
+  if (G.drowsy > 0.001) { camera.position.x += 0.16 * G.drowsy; camera.position.y -= G.drowsy * (0.10 + 0.16 * G.nod); camera.rotation.x -= 0.035 * G.nod * G.drowsy; camera.rotation.z -= G.drowsy * (0.095 + 0.035 * G.nod); if (Math.abs(camera.rotation.z - (G.bgZ ?? 0)) > 0.006) { G.bgZ = camera.rotation.z; G.bgAge = 9; } }
+  if (G.R.lean > 0) leanRight();
   if (playing) { const m = 480 + Math.floor(prog() * 480); const c = `${String(m / 60 | 0).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; if (c !== G.clockText) { G.clockText = c; $('clock').textContent = c; } }
 }
 
@@ -325,6 +330,29 @@ function stepVisitors(dt, playing) {
   w.v.update(dt, act, big ? () => { sound.stomp(); G.shake = Math.max(G.shake, 0.22); G.slosh = Math.max(G.slosh, 0.35); } : () => sound.slap());
 }
 
+// ---------------------------------------------------------------- the afternoon slump
+const lids = $('lids'), [lidUp, lidLow] = lids.children;
+function stepTired(dt, playing) {
+  const awake = !playing || G.ending; if (playing && !G.ending && G.visited === visitors.length && !G.visit) G.tiredT += dt;
+  if (G.ending) G.drowsy *= Math.exp(-9 * dt); else G.drowsy = sstep(0, 4, G.tiredT);
+  if (playing) {
+    const q = sleepy(), s = 0.5 - 0.5 * Math.cos(G.tiredT * 2 * Math.PI / 3.6); G.nod = Math.pow(s, 1.6); // sinks slowly, up and down
+    const to = awake ? 0 : q > 0 ? G.drowsy * (0.06 + 0.40 * q + (0.13 + 0.25 * q) * G.nod) - 0.05 * Math.min(G.shake, 1) : 0;
+    G.lid += (to - G.lid) * (1 - Math.exp(-(awake ? 11 : 9) * dt));
+  }
+  const l = G.lid < 0.004 ? 0 : G.lid; if (l === G.lidShown) return; G.lidShown = l;
+  lids.style.visibility = l ? 'visible' : 'hidden'; lidUp.style.transform = `translateY(${((l * 1.0 + 0.30 * Math.min(1, l * 8)) / 1.7 * 100).toFixed(2)}%)`; lidLow.style.transform = `translateY(${(-(l * 0.16 + 0.24 * Math.min(1, l * 8)) / 1.7 * 100).toFixed(2)}%)`;
+}
+// The right hand under the cheek, at the edge of the view.
+const FIST = [0, 78, 88, 50, 0], CHEEK = { index: FIST, middle: FIST, ring: FIST, pinky: FIST, thumb: [[-20, 24, 0], [-22, 0, 0], [-34, 0, 0]] };
+const CHEEKS = { q: facing(V(-0.20, 0.97, 0.05), V(0.25, 0.10, -0.95)), depth: 2.5, x: 1.03, y: -0.45, elbow: V(0.9, -3.2, -1.6) };
+function leanRight() {
+  const e = ease(G.R.lean), g = right.group, c = CHEEKS, h = Math.tan(camera.fov * Math.PI / 360) * c.depth; camera.updateMatrixWorld();
+  const at = camera.localToWorld(V(h * camera.aspect * c.x, h * c.y, -c.depth)); const was = g.position.clone();
+  g.position.lerp(at, e); g.position.y += 0.35 * Math.sin(Math.PI * e); g.quaternion.slerp(camera.quaternion.clone().multiply(c.q), e); lerpPose(GRIP, CHEEK, clamp(G.R.lean * 2.2), pz); right.setPose(pz); g.updateMatrixWorld(true);
+  const k = G.R.pos.x - PAD.x; right.aimArm(V(6.1 + k * 0.62, 0.9 + G.R.pos.y * 0.35, 4.9).lerp(camera.localToWorld(c.elbow.clone().add(V(h * camera.aspect * c.x, 0, -c.depth + 1.6))), e), V(0, 1, 0).lerp(V(0, 0.2, -1), e));
+}
+
 // ---------------------------------------------------------------- spilled coffee
 const _wob = new THREE.Quaternion(), _we = new THREE.Euler();
 const held01 = (u) => u > 0.2 && u < 0.84, up01 = (up) => 0.35 + 0.65 * up;
@@ -405,7 +433,10 @@ function stepRight(dt) {
   } else if (R.state === 'return') {
     const t = clamp(R.t / R.dur), e = ease(t); R.pos.x = mix(R.from.x, PAD.x, e); R.pos.z = mix(R.from.z, PAD.z, e); R.pos.y = mix(R.from.y, PAD.y, e * e) + 0.55 * Math.sin(Math.PI * Math.pow(t, 0.8));
     if (G.buffered && !G.blocked && t > 0.35) startSweep(); else if (t >= 1) { R.state = 'rest'; R.t = 0; R.pos.copy(PAD); sound.pad(); }
+  } else if (R.state === 'grab') { // off the cheek, back on the stamp
+    if (G.ending) R.state = 'rest'; else if (G.blocked) { R.state = 'rest'; G.buffered = true; } else if (R.lean <= 0.04) startSweep();
   } else if (G.buffered && !G.blocked && G.mode === 'play' && !G.ending) startSweep();
+  { const on = R.state === 'rest' && R.t > 0.04 && G.drowsy > 0.2 && !G.ending; const was = R.lean; R.lean = clamp(R.lean + (on ? dt / 0.36 : -dt / 0.17)); if (was > 0 && R.lean === 0) right.setPose(GRIP); }
   if (!['hop', 'hold'].includes(R.state)) R.yaw *= Math.exp(-dt * 16);
   const vx = dt ? (R.pos.x - x0) / dt : 0; R.tilt += (clamp(-vx * 0.028, -0.13, 0.13) * (['down', 'hold', 'hop'].includes(R.state) ? 0 : 1) - R.tilt) * (1 - Math.exp(-dt * 18));
   placeRight();
