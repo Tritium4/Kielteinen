@@ -322,12 +322,13 @@ function stepMood(L) {
 // ---------------------------------------------------------------- passers-by behind the monitor
 const WALK_Z = -11.5, FLOOR = -7.4;
 function stepVisitors(dt, playing) {
-  if (playing && !G.ending && !G.visit && G.visited < visitors.length && prog() >= visitors[G.visited].at) { G.visit = { ...visitors[G.visited++], t: 0, called: false }; G.visit.v.group.visible = true; if (G.visited === 1) sound.whistle(); }
+  if (playing && !G.ending && !G.visit && G.visited < visitors.length && prog() >= visitors[G.visited].at) { G.visit = { ...visitors[G.visited++], t: 0, called: false }; G.visit.v.group.visible = true; }
   const w = G.visit; if (!w) return; w.t += dt; const u = w.t / w.dur, g = w.v.group; if (u >= 1) { g.visible = false; G.visit = null; return; }
   // small enough to fit the picture on wide screens, larger on tall ones
   const big = G.visited === 2, tall = clamp((1.4 - camera.aspect) / 0.9), k = big ? mix(0.56, 0.84, tall) : mix(0.40, 0.80, tall);
   const half = Math.tan(camera.fov * Math.PI / 360) * camera.aspect * 15.3 + (big ? 11 : 4) * k; g.scale.setScalar(k); g.position.set(w.dir * mix(-half, half, u), big ? FLOOR : mix(-6.35, FLOOR, tall), WALK_Z);
   const act = sstep(mix(0.60, 0.36, big ? 0 : tall), mix(0.66, 0.43, big ? 0 : tall), u) * (1 - sstep(0.90, 0.96, u)); // once past the monitor
+  if (!big && !w.called && Math.abs(g.position.x) < half - 3 * k) { w.called = true; sound.streaker(); } // as the face comes into view
   if (big && !w.called && u > 0.62) { w.called = true; sound.trumpet(); }
   w.v.update(dt, act, big ? () => { sound.stomp(); G.shake = Math.max(G.shake, 0.22); G.slosh = Math.max(G.slosh, 0.35); } : () => sound.slap());
 }

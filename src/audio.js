@@ -1,4 +1,6 @@
-// All sound is synthesised: no files to load.
+// All sound is synthesised, except one recorded voice that is bundled with the game.
+import streakerMp3 from '../assets/sounds/streaker.mp3';
+
 export class Sound {
   constructor() { this.on = localStorage.getItem('migri-sound') !== '0'; }
 
@@ -8,6 +10,7 @@ export class Sound {
     const c = this.ctx = new C(); this.out = c.createGain(); this.out.gain.value = this.on ? 0.9 : 0;
     const comp = c.createDynamicsCompressor(); comp.threshold.value = -14; this.out.connect(comp); comp.connect(c.destination);
     const n = this.noiseBuf = c.createBuffer(1, c.sampleRate * 2, c.sampleRate); const d = n.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    c.decodeAudioData(streakerMp3.slice().buffer).then((b) => { this.voice = b; }, () => {});
     // small room reverb
     const ir = c.createBuffer(2, c.sampleRate * 0.7, c.sampleRate); for (let ch = 0; ch < 2; ch++) { const q = ir.getChannelData(ch); for (let i = 0; i < q.length; i++) q[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / q.length, 3.5); }
     this.rev = c.createConvolver(); this.rev.buffer = ir; const rg = c.createGain(); rg.gain.value = 0.22; this.rev.connect(rg); rg.connect(this.out);
@@ -63,7 +66,10 @@ export class Sound {
 
   slap() { this.noise({ type: 'bandpass', f0: 1500, f1: 700, q: 1.2, dur: 0.05, gain: 0.07 }); }
 
-  whistle() { [[0, 1175], [0.17, 1319], [0.34, 1480], [0.60, 1175], [0.86, 1480], [1.03, 1760]].forEach(([t, f]) => this.tone({ t, f0: f * 0.985, f1: f, dur: 0.17, gain: 0.05, attack: 0.03 })); }
+  // a recorded voice, heard from across the room
+  streaker() {
+    const c = this.ctx; if (!c || !this.voice) return; const s = c.createBufferSource(); s.buffer = this.voice; const g = c.createGain(); g.gain.value = 1; s.connect(g); g.connect(this.out); g.connect(this.rev); s.start();
+  }
 
   stomp() { this.tone({ f0: 62, f1: 30, dur: 0.24, gain: 0.5 }); this.noise({ f0: 240, f1: 70, dur: 0.14, gain: 0.22 }); }
 

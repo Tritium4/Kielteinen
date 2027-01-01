@@ -29,7 +29,7 @@ This is satire. It is not affiliated with the Finnish Immigration Service, and a
 | `src/paper.js` | Bending sheets, stamp imprints, stacks |
 | `src/hands.js` | Hand skin, poses, sleeves |
 | `src/office.js` | Desk items and the blurred room behind |
-| `src/stamp.js`, `src/textures.js`, `src/audio.js` | Stamp and ink pad, drawn textures, synthesised sound |
+| `src/stamp.js`, `src/textures.js`, `src/audio.js` | Stamp and ink pad, drawn textures, synthesised sound plus one recorded voice (`assets/sounds`) |
 | `src/template.html` | Page, menus and styles |
 
 Opening `index.html#manual` stops the clock, so tests can step the game through `window.__migri`.
